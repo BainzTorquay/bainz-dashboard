@@ -1032,6 +1032,201 @@ async function patagoniaPage(env, url) {
    Step 1 of the "close kitchen early" feature (owner, 29 Oct 2026): confirm the
    hours Square Online / QR / pickup use are the catalog availability periods. */
 const SQ_KITCHEN_CATEGORIES = ['sangas and wraps', 'food', 'salad bowls', 'kids food'];   /* owner, 29 Oct 2026 */
+/* Busy days report (owner only, read-only; 17 Nov 2026). Compares one trading day
+   (focus, default Fri 2 Oct 2026) with every other day in a period, from the
+   dashboard's own cached Square daily figures (net sales ex GST/tips/gift cards,
+   = "Net Sales" in Square; and completed payments = "Sales" count). Adds an
+   hour-by-hour view for the focus day and a few comparison days (live from Square,
+   cached in KV), and Michael's Connecteam timesheet days from 21 Sep 2026. */
+async function busyDaysPage(env, url) {
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const isD = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+  const tz = RO_TZ;
+  const roll = 0;
+  const today = tradingDay(Date.now(), tz, roll);
+  let from = url.searchParams.get('from'), to = url.searchParams.get('to'), focus = url.searchParams.get('focus');
+  if (!isD(from)) from = '2026-02-16';
+  if (!isD(to)) to = '2026-10-04';
+  if (!isD(focus)) focus = '2026-10-02';
+  if (to >= today) to = addDay(today, -1);
+  let hourlyDays = (url.searchParams.get('hours') || '').split(',').filter(isD);
+  if (!hourlyDays.length) hourlyDays = [focus, '2026-09-26', '2026-09-27', '2026-09-18', '2026-09-25'];
+  if (!hourlyDays.includes(focus)) hourlyDays.unshift(focus);
+  hourlyDays = hourlyDays.slice(0, 6);
+  const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dow = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+  const nice = (d) => { const x = new Date(d + 'T12:00:00Z'); return DOW[x.getUTCDay()].slice(0, 3) + ' ' + x.getUTCDate() + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][x.getUTCMonth()]; };
+  const money = (n) => '$' + Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const pct = (a, b) => (b ? Math.round((a / b - 1) * 100) : 0);
+
+  /* 1) daily figures from the cache */
+  const cache = {};
+  const days = [];
+  const missing = [];
+  for (let d = from; d <= to; d = addDay(d, 1)) {
+    const arr = await sqReadMonth(env, tz, roll, d.slice(0, 7), cache);
+    const v = arr[+d.slice(8) - 1];
+    if (!Array.isArray(v)) { missing.push(d); continue; }
+    days.push({ d, w: dow(d), count: v[0] || 0, sales: (v[1] || 0) / 100 });
+  }
+  /* a few gaps: fetch them live (also fills the cache) */
+  if (missing.length && missing.length <= 6 && env.POS_API_TOKEN) {
+    for (const d of missing.slice()) {
+      try {
+        const r = await sqCountDays(env, d, d, tz, roll, 12, 'ASC');
+        if (!r.complete) continue;
+        const v = r.byDay[d];
+        await sqStoreDays(env, tz, roll, [[d, v]], today, cache);
+        days.push({ d, w: dow(d), count: v[0] || 0, sales: (v[1] || 0) / 100 });
+        missing.splice(missing.indexOf(d), 1);
+      } catch (e) { break; }
+    }
+    days.sort((a, b) => (a.d < b.d ? -1 : 1));
+  }
+  const open = days.filter((x) => x.count > 0);   /* closed days (no sales) left out */
+  const f = open.find((x) => x.d === focus);
+
+  const stats = (list) => {
+    if (!list.length) return null;
+    const s = list.map((x) => x.sales).sort((a, b) => a - b);
+    const c = list.map((x) => x.count).sort((a, b) => a - b);
+    const med = (a) => (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2);
+    return { n: list.length, avgS: s.reduce((a, b) => a + b, 0) / s.length, medS: med(s), maxS: s[s.length - 1], minS: s[0],
+      avgC: c.reduce((a, b) => a + b, 0) / c.length, medC: med(c), maxC: c[c.length - 1] };
+  };
+  const byW = {};
+  for (let w = 0; w < 7; w++) byW[w] = stats(open.filter((x) => x.w === w && x.d !== focus));
+  const fridays = open.filter((x) => x.w === 5);
+  const weekends = open.filter((x) => (x.w === 6 || x.w === 0));
+  const usual = open.filter((x) => [1, 2, 5, 6, 0].includes(x.w));   /* Michael's usual days: Mon, Tue, Fri, Sat, Sun */
+
+  let body = '<h1>Busy days report</h1><p>Square figures from the dashboard: net sales without GST, tips and gift cards (= "Net Sales" in Square), and number of sales (= "Sales" in Square). Period ' + esc(nice(from)) + ' 2026 to ' + esc(nice(to)) + ' 2026, days with no sales left out.</p>';
+  if (missing.length) body += '<p class="warn">' + missing.length + ' day(s) not loaded yet (' + esc(missing.slice(0, 5).map(nice).join(', ')) + (missing.length > 5 ? ' …' : '') + '). Open the dashboard and press Refresh, then reload this page.</p>';
+
+  if (!f) {
+    body += '<p class="warn">No sales found for ' + esc(nice(focus)) + ' yet.</p>';
+  } else {
+    const fr = fridays.slice().sort((a, b) => b.sales - a.sales);
+    const fRank = fr.findIndex((x) => x.d === focus) + 1;
+    const frC = fridays.slice().sort((a, b) => b.count - a.count);
+    const fRankC = frC.findIndex((x) => x.d === focus) + 1;
+    const wkBusier = weekends.filter((x) => x.sales > f.sales).length;
+    const usBusier = usual.filter((x) => x.d !== focus && x.sales > f.sales).length;
+    const sat = byW[6], sun = byW[0], fri = byW[5];
+    const lines = [];
+    lines.push('On Friday 2 October 2026 Bainz Café took ' + money(f.sales) + ' in net sales (ex GST) across ' + f.count + ' sales.');
+    if (fri) lines.push('Across the other ' + fri.n + ' Fridays since ' + nice(from).slice(4) + ' the average was ' + money(fri.avgS) + ' and ' + Math.round(fri.avgC) + ' sales; 2 October was ' + (f.sales >= fri.avgS ? pct(f.sales, fri.avgS) + '% above' : -pct(f.sales, fri.avgS) + '% below') + ' an average Friday. By sales it ranked ' + fRank + ' of ' + fridays.length + ' Fridays (by number of sales, ' + fRankC + ' of ' + fridays.length + ').');
+    if (sat && sun) lines.push('The average Saturday in the same period took ' + money(sat.avgS) + ' (' + Math.round(sat.avgC) + ' sales) and the average Sunday ' + money(sun.avgS) + ' (' + Math.round(sun.avgC) + ' sales): ' + pct(sat.avgS, f.sales) + '% and ' + pct(sun.avgS, f.sales) + '% busier than 2 October.');
+    lines.push(wkBusier + ' of the ' + weekends.length + ' Saturdays and Sundays in this period (' + Math.round(wkBusier / weekends.length * 100) + '%) were busier than 2 October.');
+    lines.push('Of all ' + (usual.length - 1) + ' other days on the employee’s usual pattern (Mon, Tue, Fri, Sat, Sun), ' + usBusier + ' were busier than 2 October.');
+    body += '<h2>Summary</h2><div class="sum">' + lines.map((l) => '<p>' + esc(l) + '</p>').join('') + '</div>';
+
+    /* weekday table */
+    body += '<h2>By day of the week</h2><table><tr><th>Day</th><th class="n">Days</th><th class="n">Avg net sales</th><th class="n">Median</th><th class="n">Busiest</th><th class="n">Avg no. of sales</th></tr>';
+    for (const w of [1, 2, 3, 4, 5, 6, 0]) {
+      const s = byW[w]; if (!s) continue;
+      body += '<tr' + (w === 5 || w === 6 || w === 0 ? ' class="hl"' : '') + '><td>' + DOW[w] + (w === 5 ? ' (not 2 Oct)' : '') + '</td><td class="n">' + s.n + '</td><td class="n">' + money(s.avgS) + '</td><td class="n">' + money(s.medS) + '</td><td class="n">' + money(s.maxS) + '</td><td class="n">' + Math.round(s.avgC) + '</td></tr>';
+    }
+    body += '<tr class="t"><td><b>Fri 2 Oct</b></td><td class="n">1</td><td class="n"><b>' + money(f.sales) + '</b></td><td></td><td></td><td class="n"><b>' + f.count + '</b></td></tr></table>';
+
+    /* all Fridays */
+    body += '<h2>Every Friday, busiest first</h2><table><tr><th>#</th><th>Date</th><th class="n">Net sales</th><th class="n">No. of sales</th></tr>';
+    fr.forEach((x, i) => { body += '<tr' + (x.d === focus ? ' class="t"' : '') + '><td>' + (i + 1) + '</td><td>' + esc(nice(x.d)) + '</td><td class="n">' + money(x.sales) + '</td><td class="n">' + x.count + '</td></tr>'; });
+    body += '</table>';
+
+    /* weekends */
+    const wk = weekends.slice().sort((a, b) => b.sales - a.sales);
+    body += '<h2>Every Saturday and Sunday, busiest first</h2><p class="m">Rows below the line were quieter than Fri 2 Oct.</p><table><tr><th>#</th><th>Date</th><th class="n">Net sales</th><th class="n">No. of sales</th></tr>';
+    let lined = false;
+    wk.forEach((x, i) => {
+      const cls = (!lined && x.sales <= f.sales) ? ' class="cut"' : '';
+      if (cls) lined = true;
+      body += '<tr' + cls + '><td>' + (i + 1) + '</td><td>' + esc(nice(x.d)) + '</td><td class="n">' + money(x.sales) + '</td><td class="n">' + x.count + '</td></tr>';
+    });
+    body += '</table>';
+  }
+
+  /* 2) hour by hour (live from Square, cached) */
+  try {
+    if (env.POS_API_TOKEN) {
+      let calls = 0;
+      const hrs = {};
+      for (const d of hourlyDays) {
+        const key = 'busy:hr:' + d;
+        let h = null;
+        try { h = JSON.parse(await env.TOKENS.get(key)); } catch (e) {}
+        if (!Array.isArray(h) && d < today) {
+          h = new Array(24).fill(null).map(() => [0, 0]);
+          const startIso = new Date(localToUtcMs(d, 0, tz)).toISOString();
+          const endIso = new Date(localToUtcMs(addDay(d, 1), 0, tz)).toISOString();
+          let cursor = null, ok = true;
+          do {
+            if (calls >= 30) { ok = false; break; }
+            const q = new URLSearchParams({ begin_time: startIso, end_time: endIso, sort_order: 'ASC', limit: '100' });
+            if (SQ_LOCATION_IDS.length === 1) q.set('location_id', SQ_LOCATION_IDS[0]);
+            if (cursor) q.set('cursor', cursor);
+            const j = await sqFetch(env, '/payments?' + q.toString());
+            calls++;
+            for (const p of (j.payments || [])) {
+              if (p.status !== 'COMPLETED' || !p.created_at) continue;
+              if (SQ_LOCATION_IDS.length > 1 && !SQ_LOCATION_IDS.includes(p.location_id)) continue;
+              const hr = +tzParts(Date.parse(p.created_at), tz).hour;
+              h[hr][0] += 1;
+              h[hr][1] += Math.round(sqMoney(p.amount_money) / SQ_FEE_GST_DIVISOR);
+            }
+            cursor = j.cursor || null;
+          } while (cursor);
+          if (!ok) h = null; else await env.TOKENS.put(key, JSON.stringify(h));
+        }
+        if (Array.isArray(h)) hrs[d] = h;
+      }
+      const shown = hourlyDays.filter((d) => hrs[d]);
+      if (shown.length) {
+        body += '<h2>Hour by hour</h2><p class="m">Number of sales per hour, from Square (sales in dollars are approximate here: card amount ÷ 1.1, tips excluded). Change days with ?hours=YYYY-MM-DD,YYYY-MM-DD.</p><table><tr><th>Hour</th>' + shown.map((d) => '<th class="n">' + esc(nice(d)) + '</th>').join('') + '</tr>';
+        for (let hr = 6; hr <= 15; hr++) {
+          body += '<tr><td>' + (hr > 12 ? hr - 12 : hr) + (hr >= 12 ? 'pm' : 'am') + '</td>' + shown.map((d) => '<td class="n' + (d === focus ? ' f' : '') + '">' + hrs[d][hr][0] + '</td>').join('') + '</tr>';
+        }
+        body += '<tr class="t"><td>Busiest hour</td>' + shown.map((d) => { const h = hrs[d]; let bi = 0; for (let i = 0; i < 24; i++) if (h[i][0] > h[bi][0]) bi = i; return '<td class="n">' + h[bi][0] + ' (' + (bi > 12 ? bi - 12 : bi) + (bi >= 12 ? 'pm' : 'am') + ')</td>'; }).join('') + '</tr></table>';
+      }
+    }
+  } catch (e) { body += '<p class="warn">Hour-by-hour figures couldn’t load: ' + esc(e.message) + '</p>'; }
+
+  /* 3) Michael's days in Connecteam (timesheets start 21 Sep 2026) */
+  try {
+    if (env.ROSTERING_API_TOKEN) {
+      const a = '2026-09-21', b = to < '2026-10-04' ? to : '2026-10-04';
+      const clocks = (await ctClocks(env)).filter((c) => !c.isArchived);
+      const names = await ctUserNames(env);
+      const mine = {};
+      for (const c of clocks) {
+        const t = await ctFetch(env, '/time-clock/v1/time-clocks/' + c.id + '/timesheet?startDate=' + a + '&endDate=' + b);
+        for (const u of ((t.data && t.data.users) || [])) {
+          if (!/^michael\b/i.test(String(names[u.userId] || ''))) continue;
+          for (const d of (u.dailyRecords || [])) {
+            const dk = typeof d.date === 'string' ? d.date.slice(0, 10) : null;
+            const h = (d.payItems || []).reduce((s, it) => s + (typeof it.hours === 'number' ? it.hours : 0), 0);
+            if (dk && h > 0) mine[dk] = (mine[dk] || 0) + h;
+          }
+        }
+      }
+      const ks = Object.keys(mine).sort();
+      body += '<h2>Michael’s shifts in Connecteam</h2><p class="m">Timesheet hours ' + esc(nice(a)) + ' to ' + esc(nice(b)) + ' (Connecteam starts 21 Sep 2026; earlier shifts were in Deputy).</p>';
+      if (!ks.length) body += '<p>No timesheet hours found for Michael in these dates.</p>';
+      else {
+        body += '<table><tr><th>Date</th><th class="n">Hours</th><th class="n">Net sales that day</th><th class="n">No. of sales</th></tr>';
+        for (const k of ks) { const x = days.find((y) => y.d === k); body += '<tr' + (k === focus ? ' class="t"' : '') + '><td>' + esc(nice(k)) + '</td><td class="n">' + mine[k].toFixed(2) + '</td><td class="n">' + (x ? money(x.sales) : '—') + '</td><td class="n">' + (x ? x.count : '—') + '</td></tr>'; }
+        body += '</table>';
+      }
+    }
+  } catch (e) { body += '<p class="warn">Connecteam shifts couldn’t load: ' + esc(e.message) + '</p>'; }
+
+  body += '<p class="m">Read-only report. Change the dates with ?from=YYYY-MM-DD&amp;to=YYYY-MM-DD&amp;focus=YYYY-MM-DD.</p>';
+  return htmlResponse('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Busy days report</title>'
+    + '<style>body{margin:0;padding:1.2rem;background:#FDF7EE;font-family:system-ui,sans-serif;color:#2A2420;max-width:820px}h1{font-size:22px;margin:0 0 .3rem}h2{font-size:17px;margin:1.6rem 0 .3rem}p{font-size:14px;line-height:1.55;color:#5a5048}.m{font-size:12px;color:#8C8075}.warn{background:#fde8d8;padding:8px 10px;border-radius:6px}'
+    + '.sum{background:#fff;border-radius:10px;padding:.6rem 1rem;border:1px solid rgba(13,13,13,.08)}.sum p{color:#2A2420;font-size:15px}'
+    + 'table{border-collapse:collapse;width:100%;font-size:14px;margin-top:.5rem}th{text-align:left;font-size:12px;color:#8C8075;font-weight:600;padding:6px}th.n{text-align:right}td{padding:7px 6px;border-bottom:1px solid rgba(13,13,13,.07)}td.n{text-align:right;white-space:nowrap}td.f{font-weight:700}tr.t td{background:#fff1c9;font-weight:600}tr.hl td:first-child{font-weight:600}tr.cut td{border-top:3px solid #c0392b}</style></head><body>' + body + '</body></html>');
+}
+
 function sqIsKitchenCat(name) {
   const n = String(name || '').toLowerCase().replace(/[’']/g, '').replace(/&/g, 'and').replace(/\s+/g, ' ').trim();
   return SQ_KITCHEN_CATEGORIES.includes(n);
@@ -5030,6 +5225,10 @@ export default {
     if (path === '/check/connecteam' && request.method === 'GET') {
       if (!loggedIn) return Response.redirect(url.origin + '/', 302);
       return connecteamCheckPage(env, url);
+    }
+    if (path === '/check/busy-days' && request.method === 'GET') {
+      if (!loggedIn) return Response.redirect(url.origin + '/', 302);
+      return busyDaysPage(env, url);
     }
     if (path === '/check/square' && request.method === 'GET') {
       if (!loggedIn) return Response.redirect(url.origin + '/', 302);
