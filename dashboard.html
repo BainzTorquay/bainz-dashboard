@@ -511,6 +511,7 @@ var state = {
   loading: false,
   data: null,                  /* last /api/metrics payload */
   weeks: null,                 /* last /api/weeks payload (week by week, 11 Nov 2026) */
+  paid: null,                  /* last /api/paid payload (Xero pay runs by week worked, 27 Nov 2026) */
   weeksLoading: false,
   fetchedAt: null,
   fetchError: null
@@ -616,8 +617,25 @@ function fetchWeeks(force) {
   state.weeksLoading = true; state.weeksError = false;
   var q = '/api/weeks?n=8&tz=' + encodeURIComponent(SETTINGS.timezone) + '&rollover=' + (+SETTINGS.rolloverHour || 0) + (force ? '&refresh=1' : '');
   fetch(q).then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
-    .then(function (j) { state.weeks = j; state.weeksLoading = false; render(); })
+    .then(function (j) { state.weeks = j; state.weeksLoading = false; render(); fetchPaid(j, force, 0); })
     .catch(function () { state.weeksLoading = false; state.weeksError = true; render(); });
+}
+/* Paid wages from Xero pay runs, by the week worked (owner, 27 Nov 2026).
+   The server reads a few pay runs per call and says behind:true until done. */
+function fetchPaid(wj, force, round) {
+  var ws = (wj && wj.weeks) || [];
+  if (!ws.length) return;
+  var q = '/api/paid?from=' + ws[ws.length - 1].from + '&to=' + ws[0].from + (force && !round ? '&refresh=1' : '');
+  fetch(q).then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.json(); })
+    .then(function (j) {
+      state.paid = j; render();
+      if (j.behind && round < 8) fetchPaid(wj, false, round + 1);
+    })
+    .catch(function () { state.paid = { error: 'Xero didn’t answer' }; render(); });
+}
+function wkPaid(w) {
+  var p = state.paid && state.paid.weeks && state.paid.weeks[w.from];
+  return p && typeof p.total === 'number' ? p : null;
 }
 function wkNum(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
 /* One week's figures on the cards' definitions. */
@@ -625,9 +643,12 @@ function wkFigures(w) {
   var rev = wkNum(w.revenue), cnt = wkNum(w.count), cogs = wkNum(w.cogs), wag = wkNum(w.wages), oh = wkNum(w.overheads), kit = wkNum(w.kitchen);
   var pct = function (x) { return (x == null || !rev) ? null : x / rev * 100; };
   var profit = (rev == null || cogs == null || wag == null || oh == null) ? null : rev - cogs - wag - oh;
+  var pd = ('paidTotal' in w) ? { total: wkNum(w.paidTotal), kitchen: wkNum(w.paidKitchen) } : wkPaid(w);
+  var pt = pd ? wkNum(pd.total) : null, pk = pd ? wkNum(pd.kitchen) : null;
   return { revenue: rev, count: cnt, acs: (rev != null && cnt) ? rev / cnt : null,
     cogs: pct(cogs), wage: pct(wag), overheads: pct(oh), profit: pct(profit), profitDollars: profit,
-    kitchen: pct(kit), foh: (wag != null && kit != null) ? pct(wag - kit) : null };
+    kitchen: pct(kit), foh: (wag != null && kit != null) ? pct(wag - kit) : null,
+    paid: pct(pt), paidDollars: pt, paidKitchen: pct(pk), paidFoh: (pt != null && pk != null) ? pct(pt - pk) : null };
 }
 /* 4-week average = the last 4 COMPLETED weeks added together, then divided
    (so a big order in one week is spread, and % are weighted by sales). */
@@ -635,10 +656,14 @@ function wkAverage(weeks) {
   var done = weeks.filter(function (w) { return !w.partial; }).slice(0, 4);
   if (done.length < 4) return null;
   function sum(k) { var t = 0; for (var i = 0; i < done.length; i++) { if (wkNum(done[i][k]) == null) return null; t += done[i][k]; } return t; }
-  var f = wkFigures({ revenue: sum('revenue'), count: sum('count'), cogs: sum('cogs'), wages: sum('wages'), overheads: sum('overheads'), kitchen: sum('kitchen') });
+  var pt = 0, pk = 0;
+  for (var i = 0; i < done.length; i++) { var p = wkPaid(done[i]); if (!p || pt == null) { pt = null; break; } pt += p.total; pk += p.kitchen; }
+  var f = wkFigures({ revenue: sum('revenue'), count: sum('count'), cogs: sum('cogs'), wages: sum('wages'), overheads: sum('overheads'), kitchen: sum('kitchen'),
+    paidTotal: pt, paidKitchen: pt == null ? null : pk });
   if (f.revenue != null) f.revenue = f.revenue / 4;
   if (f.count != null) f.count = f.count / 4;
   if (f.profitDollars != null) f.profitDollars = f.profitDollars / 4;
+  if (f.paidDollars != null) f.paidDollars = f.paidDollars / 4;
   f.from = done[3].from; f.to = done[0].to;
   return f;
 }
@@ -664,6 +689,7 @@ function renderWeeks(root) {
     { k: 'acs', t: 'Avg spend', f: function (v) { return fmtMoney(v, true); } },
     { k: 'cogs', t: 'Cost of goods', pct: true, worse: 'up' },
     { k: 'wage', t: 'Wage %', pct: true, worse: 'up', sub: true },
+    { k: 'paid', t: 'Paid wages', pct: true, worse: 'up', paidSub: true },
     { k: 'overheads', t: 'Overheads', pct: true, worse: 'up' },
     { k: 'profit', t: 'Profit', pct: true, worse: 'down', money: true }
   ];
@@ -680,6 +706,7 @@ function renderWeeks(root) {
     var extra = '';
     if (c.money && f.profitDollars != null) extra = '<div class="wk-sm' + (f.profitDollars < 0 ? ' bad' : '') + '">' + fmtMoney(f.profitDollars, false) + '</div>';
     if (c.sub && f.kitchen != null && f.foh != null) extra = '<div class="wk-sm">K ' + f.kitchen.toFixed(1) + ' · F ' + f.foh.toFixed(1) + '</div>';
+    if (c.paidSub && f.paidKitchen != null && f.paidFoh != null) extra = '<div class="wk-sm">' + fmtMoney(f.paidDollars, false) + '</div><div class="wk-sm">K ' + f.paidKitchen.toFixed(1) + ' · F ' + f.paidFoh.toFixed(1) + '</div>';
     var cls = '';
     if (!isAvg && c.pct && base && base[c.k] != null) {
       var d = v - base[c.k];
@@ -704,10 +731,22 @@ function renderWeeks(root) {
   });
   tbl.appendChild(tb); wrap.appendChild(tbl); root.appendChild(wrap);
   var notes = 'Red = 3 or more points worse than the 4-week average, green = 3 or more points better. Wage % shows K (kitchen) and F (front of house). Cost of goods counts bills by invoice date, so a big order lands in the week it was invoiced. Overheads use your 3-month daily average.';
+  notes += ' Paid wages = what Xero actually paid for that week’s work: the pay run for that pay period (paid the Tuesday or Wednesday after), wages + super, operational wages left out; super is shared by each person’s wages, so the K/F split of super is an estimate. Wage % is from Connecteam hours.';
+  var pd = state.paid;
+  if (pd && pd.connected && pd.allowed === false) {
+    root.appendChild(el('p', 'set-note wk-note', esc(notes)));
+    root.appendChild(el('p', 'set-note wk-note', '<b>Paid wages need one more click in Xero.</b> It only lets the dashboard read your pay runs — it can’t change anything. <a href="/auth/accounting/start">Allow pay runs in Xero</a>'));
+    return;
+  }
+  if (pd && pd.error) notes += ' Paid wages: Xero didn’t answer just now; press Refresh.';
+  else if (pd && pd.behind) notes += ' Paid wages are still loading from Xero.';
+  else if (pd && pd.weeks && !(pd.opItems || []).length) notes += ' Paid wages: couldn’t find the operational wages pay item in Xero, so operational wages may be included — check the pay runs page.';
+  if (pd && pd.allowed) notes += ' Partial week: paid wages show once that week’s pay run is posted.';
   if (!state.weeks.xeroOk) notes += ' Xero didn’t answer just now, so cost of goods, overheads and profit are missing.';
   if (!state.weeks.ctOk) notes += ' Connecteam didn’t answer just now, so wages and profit are missing.';
   if (weeks.some(function (w) { return w.revenue == null; })) notes += ' Weeks showing — for revenue are still loading from Square; press Refresh.';
   root.appendChild(el('p', 'set-note wk-note', esc(notes)));
+  if (pd && pd.allowed) root.appendChild(el('p', 'set-note wk-note', '<a href="/check/payruns">See each pay run, person by person</a>'));
 }
 /* "4-week average" line on the cards, for week views only. */
 function cardAvgLine(key) {

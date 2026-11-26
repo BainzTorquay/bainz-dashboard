@@ -106,7 +106,9 @@ const ADAPTERS = {
     oauth: {
       authorizeUrl: 'https://login.xero.com/identity/connect/authorize',
       tokenUrl: 'https://identity.xero.com/connect/token',
-      scopes: 'offline_access accounting.reports.profitandloss.read payroll.employees payroll.settings',
+      /* 27 Nov 2026 (owner): + payroll.payruns.read payroll.payslip.read, READ-ONLY, so
+         the dashboard can match each pay run to the week that was worked. */
+      scopes: 'offline_access accounting.reports.profitandloss.read payroll.employees payroll.settings payroll.payruns.read payroll.payslip.read',
       clientIdSecret: 'ACCOUNTING_CLIENT_ID',
       clientSecretSecret: 'ACCOUNTING_CLIENT_SECRET',
       tokenAuth: 'basic'
@@ -2683,6 +2685,214 @@ async function apiWeeks(env, url) {
   return new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 }
 
+/* ----------------------------------------------------------------------------
+   PAID WAGES FROM XERO PAY RUNS (owner, 27 Nov 2026). READ-ONLY.
+   Xero's P&L books wages on the day they are paid (Tue/Wed after the week), so
+   a P&L week shows the previous week's wages. Pay runs carry the dates they
+   cover, so each POSTED pay run is put in the Mon-Sun week its period ENDS in
+   (week ending Sun 22 Nov -> the pay run paid ~Wed 25 Nov).
+   Owner rules:
+   - Operational wages (own Xero account: Linda + husband + marketing) are not
+     wages. Only payslips of the people who get them are opened (XP_OP_NAMES);
+     the earnings lines whose pay item is operational are taken out.
+   - Super has one account for everyone, so each person's super is shared
+     between floor and operational in proportion to their wages (estimate).
+   - Kitchen vs front of house by person, same list as Connecteam (ctIsKitchen).
+   Calls: pay run list 1-3, pay items 1 (cached a day), 1 per pay run + 1 per
+   operational payslip; posted pay runs are cached for 60 days, so after the
+   first load only new weeks cost anything. A request stops at XP_BUDGET calls
+   and says { behind: true }; the page asks again.
+---------------------------------------------------------------------------- */
+const XP_OP_NAMES = ['Linda', 'Daniel', 'Tyler', 'Hannah'];   /* owner 17 Nov 2026: payslips that include operational wages */
+const XP_OP_RATE = /operation/i;   /* pay items named like "Operational Wages"; others on the same account count too */
+const XP_BUDGET = 40;
+
+function xpDate(v) {
+  if (!v) return null;
+  const m = /\/Date\((-?\d+)/.exec(String(v));
+  if (m) return new Date(+m[1]).toISOString().slice(0, 10);
+  const s = String(v).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+function xpNameIn(name, list) {
+  const n = String(name || '').trim().toLowerCase();
+  return !!n && list.some((k) => { k = k.toLowerCase(); return n === k || n.startsWith(k + ' ') || k.startsWith(n + ' '); });
+}
+function xpLineAmt(l) {
+  if (typeof l.Amount === 'number') return l.Amount;
+  if (typeof l.FixedAmount === 'number' && l.FixedAmount) return l.FixedAmount;
+  return (+l.RatePerUnit || 0) * (+l.NumberOfUnits || 0);
+}
+function xpMonday(d) { const dow = (new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7; return addDay(d, -dow); }
+const xpR2 = (x) => Math.round(x * 100) / 100;
+function xpAllowed(tokens) { const s = (tokens && tokens.scope) || ''; return /payroll\.payruns/.test(s) && /payroll\.payslip/.test(s); }
+function xpSpend(budget, n) {
+  if (budget.calls < n) throw Object.assign(new Error('budget'), { budget: true });
+  budget.calls -= n;
+}
+
+/* Earnings pay items, with which ones are operational. */
+async function xpItems(env, tid, budget, fresh) {
+  if (!fresh) { const c = await env.TOKENS.get('xp:items'); if (c) return JSON.parse(c); }
+  xpSpend(budget, 1);
+  const b = await obXpay(env, tid, '/PayItems');
+  const rates = ((b.PayItems && b.PayItems.EarningsRates) || []).map((r) => ({ id: r.EarningsRateID, name: r.Name || '', acct: r.AccountCode || '' }));
+  const opAccts = new Set(rates.filter((r) => XP_OP_RATE.test(r.name) && r.acct).map((r) => r.acct));
+  rates.forEach((r) => { r.op = XP_OP_RATE.test(r.name) || (!!r.acct && opAccts.has(r.acct)); });
+  await env.TOKENS.put('xp:items', JSON.stringify(rates), { expirationTtl: 86400 });
+  return rates;
+}
+
+/* Every pay run (summary). */
+async function xpList(env, tid, budget, fresh) {
+  if (!fresh) { const c = await env.TOKENS.get('xp:list'); if (c) return JSON.parse(c); }
+  const runs = [];
+  for (let page = 1; page <= 5; page++) {
+    xpSpend(budget, 1);
+    const b = await obXpay(env, tid, '/PayRuns?page=' + page);
+    const arr = b.PayRuns || [];
+    for (const r of arr) runs.push({ id: r.PayRunID, start: xpDate(r.PayRunPeriodStartDate), end: xpDate(r.PayRunPeriodEndDate), paid: xpDate(r.PaymentDate), status: r.PayRunStatus || '', wages: +r.Wages || 0, sup: +r.Super || 0 });
+    if (arr.length < 100) break;
+  }
+  await env.TOKENS.put('xp:list', JSON.stringify(runs), { expirationTtl: 1800 });
+  return runs;
+}
+
+/* One pay run, person by person. */
+async function xpRun(env, tid, run, items, budget) {
+  const key = 'xp:run2:' + run.id;
+  const c = await env.TOKENS.get(key);
+  if (c) return JSON.parse(c);
+  /* need room for the worst case (run + every operational payslip) so a run is never half-read */
+  if (budget.calls < 1 + XP_OP_NAMES.length) throw Object.assign(new Error('budget'), { budget: true });
+  budget.calls -= 1;
+  const b = await obXpay(env, tid, '/PayRuns/' + run.id);
+  const pr = (b.PayRuns || [])[0] || {};
+  const opIds = new Set(items.filter((r) => r.op).map((r) => r.id));
+  const people = [];
+  for (const p of (pr.Payslips || [])) {
+    const name = [p.FirstName, p.LastName].filter(Boolean).join(' ').trim();
+    const wages = +p.Wages || 0, sup = +p.Super || 0;
+    let op = 0, opLines = [];
+    if (xpNameIn(name, XP_OP_NAMES) || xpNameIn(p.FirstName, XP_OP_NAMES)) {
+      budget.calls -= 1;
+      const d = await obXpay(env, tid, '/Payslip/' + p.PayslipID);
+      const ps = d.Payslip || {};
+      for (const l of (ps.EarningsLines || [])) {
+        const a = xpLineAmt(l);
+        const it = items.find((r) => r.id === l.EarningsRateID);
+        opLines.push({ item: it ? it.name : 'Unknown pay item', amt: xpR2(a), op: opIds.has(l.EarningsRateID) });
+        if (opIds.has(l.EarningsRateID)) op += a;
+      }
+    }
+    if (op > wages) op = wages;
+    const floor = wages - op;
+    const supFloor = wages > 0 ? sup * floor / wages : 0;
+    people.push({ name, wages: xpR2(wages), sup: xpR2(sup), op: xpR2(op), floor: xpR2(floor), supFloor: xpR2(supFloor), kitchen: ctIsKitchen(name), lines: opLines });
+  }
+  const out = { id: run.id, start: xpDate(pr.PayRunPeriodStartDate) || run.start, end: xpDate(pr.PayRunPeriodEndDate) || run.end, paid: xpDate(pr.PaymentDate) || run.paid, status: pr.PayRunStatus || run.status, people };
+  if (out.status === 'POSTED') await env.TOKENS.put(key, JSON.stringify(out), { expirationTtl: 60 * 86400 });
+  return out;
+}
+
+/* Paid wages per Mon-Sun week (keyed by Monday) for weeks from..to. */
+async function xpWeeks(env, from, to, fresh) {
+  const h = makeHelpers(env, 'accounting');
+  const tokens = await h.getTokens();
+  if (!tokens || !tokens.access_token) return { connected: false, allowed: false };
+  if (!xpAllowed(tokens)) return { connected: true, allowed: false };
+  const t = await xeroTenant(env, h);
+  const budget = { calls: XP_BUDGET };
+  const weeks = {};
+  let behind = false, items = [], runsOut = [];
+  try {
+    items = await xpItems(env, t.id, budget, fresh);
+    const all = await xpList(env, t.id, budget, fresh);
+    const want = all.filter((r) => r.end && r.end >= from && r.end <= to).sort((a, b) => b.end.localeCompare(a.end));
+    for (const r of want) {
+      const wk = xpMonday(r.end);
+      weeks[wk] = weeks[wk] || { wages: 0, sup: 0, kitchen: 0, foh: 0, op: 0, opSup: 0, runs: [], drafts: 0 };
+      const W = weeks[wk];
+      if (r.status !== 'POSTED') { W.drafts++; continue; }
+      let run;
+      try { run = await xpRun(env, t.id, r, items, budget); }
+      catch (e) { if (e.budget) { behind = true; W.pending = true; continue; } throw e; }
+      W.runs.push({ paid: run.paid, start: run.start, end: run.end });
+      for (const p of run.people) {
+        W.wages += p.floor; W.sup += p.supFloor; W.op += p.op; W.opSup += p.sup - p.supFloor;
+        if (p.kitchen) W.kitchen += p.floor + p.supFloor; else W.foh += p.floor + p.supFloor;
+      }
+      runsOut.push(run.id);
+    }
+  } catch (e) {
+    if (e.budget) behind = true;
+    else return { connected: true, allowed: true, error: (e && e.message) || 'Xero didn’t answer', status: e && e.status };
+  }
+  for (const k of Object.keys(weeks)) {
+    const W = weeks[k];
+    ['wages', 'sup', 'kitchen', 'foh', 'op', 'opSup'].forEach((f) => { W[f] = xpR2(W[f]); });
+    W.total = xpR2(W.wages + W.sup);
+    if (W.pending || !W.runs.length) W.total = null;
+  }
+  return { connected: true, allowed: true, behind, opItems: items.filter((r) => r.op).map((r) => r.name), weeks };
+}
+
+async function apiPaid(env, url) {
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+  if (!iso.test(from || '') || !iso.test(to || '')) return json({ error: 'bad range' }, 400);
+  /* to + 6: a week that ends on Sunday is found by the run's period end */
+  return json(await xpWeeks(env, from, addDay(to, 6), url.searchParams.get('refresh') === '1'));
+}
+
+/* Owner check page: each pay run, person by person, and how it was counted. */
+async function payrunsCheckPage(env, url) {
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const money = (n) => (n < 0 ? '−' : '') + '$' + Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const n = Math.max(1, Math.min(8, parseInt(url.searchParams.get('n') || '3', 10) || 3));
+  let body = '';
+  try {
+    const h = makeHelpers(env, 'accounting');
+    const tokens = await h.getTokens();
+    if (!tokens || !xpAllowed(tokens)) {
+      body = '<h1>Pay runs not allowed yet</h1><p>Xero needs one more click so the dashboard can read pay runs (read-only).</p><p><a class="btn" href="/auth/accounting/start">Reconnect Xero</a></p>';
+    } else {
+      const t = await xeroTenant(env, h);
+      const budget = { calls: XP_BUDGET };
+      const items = await xpItems(env, t.id, budget, true);
+      const all = (await xpList(env, t.id, budget, true)).filter((r) => r.end).sort((a, b) => b.end.localeCompare(a.end));
+      body = '<h1>Xero pay runs check</h1><p>' + esc(t.name) + ' · read-only. Each pay run goes in the week its pay period ends. Operational wages are taken out; super is shared by each person’s wages.</p>'
+        + '<p>Pay items counted as <b>operational wages</b>: ' + (items.filter((r) => r.op).map((r) => esc(r.name) + (r.acct ? ' (account ' + esc(r.acct) + ')' : '')).join(', ') || '<b style="color:#C0392B">none found — tell Claude what the operational pay item is called</b>') + '</p>';
+      let shown = 0;
+      for (const r of all) {
+        if (shown >= n) break;
+        if (r.status !== 'POSTED') { body += '<h2>Pay period ' + esc(r.start) + ' to ' + esc(r.end) + '</h2><p>' + esc(r.status || 'Draft') + ' — not counted until it’s posted.</p>'; continue; }
+        let run;
+        try { run = await xpRun(env, t.id, r, items, budget); } catch (e) { if (e.budget) { body += '<p>More pay runs: reload this page.</p>'; break; } throw e; }
+        shown++;
+        let rows = '', tw = 0, ts = 0, top = 0, tfl = 0, tsf = 0, tk = 0, tf = 0;
+        for (const p of run.people.slice().sort((a, b) => (b.kitchen - a.kitchen) || (b.wages - a.wages))) {
+          tw += p.wages; ts += p.sup; top += p.op; tfl += p.floor; tsf += p.supFloor;
+          if (p.kitchen) tk += p.floor + p.supFloor; else tf += p.floor + p.supFloor;
+          const det = p.lines.length ? '<div class="sm">' + p.lines.map((l) => esc(l.item) + ' ' + money(l.amt) + (l.op ? ' <b>(operational)</b>' : '')).join(' · ') + '</div>' : '';
+          rows += '<tr><td>' + esc(p.name) + det + '</td><td>' + (p.kitchen ? 'Kitchen' : 'Front') + '</td><td class="n">' + money(p.wages) + '</td><td class="n">' + money(p.sup) + '</td><td class="n">' + (p.op ? money(p.op) : '') + '</td><td class="n"><b>' + money(p.floor + p.supFloor) + '</b></td></tr>';
+        }
+        body += '<h2>Week ' + esc(r.start) + ' to ' + esc(run.end) + ' · paid ' + esc(run.paid) + '</h2>'
+          + '<p class="big">' + money(tfl + tsf) + ' <span>wages + super counted (kitchen ' + money(tk) + ' · front ' + money(tf) + ')</span></p>'
+          + '<p>Whole pay run in Xero: wages ' + money(tw) + ' · super ' + money(ts) + ' · operational wages taken out ' + money(top) + ' (+ ' + money(ts - tsf) + ' of its super)</p>'
+          + '<table><tr class="h"><td>Person</td><td></td><td class="n">Wages</td><td class="n">Super</td><td class="n">Operational</td><td class="n">Counted</td></tr>' + rows + '</table>';
+      }
+      body += '<p><a href="?n=' + Math.min(8, n + 3) + '">Show more weeks</a></p>';
+    }
+  } catch (e) {
+    body = '<h1>Couldn’t read pay runs</h1><p>' + esc(e.message) + '</p><p><a class="btn" href="/auth/accounting/start">Reconnect Xero</a></p>';
+  }
+  return htmlResponse('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pay runs check</title>'
+    + '<style>body{margin:0;padding:1.5rem;background:#FDF7EE;font-family:system-ui,sans-serif;color:#2A2420;max-width:820px}h1{font-size:22px;margin:0 0 .3rem}h2{font-size:17px;margin:2rem 0 .2rem}p{font-size:14px;line-height:1.6;color:#8C8075}.big{font-size:24px;font-weight:700;color:#0D0D0D;margin:.2rem 0}.big span{font-size:14px;font-weight:400;color:#8C8075}'
+    + 'table{border-collapse:collapse;width:100%;font-size:14px;margin-top:.6rem}td{padding:7px 6px;border-bottom:1px solid rgba(13,13,13,.07);vertical-align:top}td.n{text-align:right;white-space:nowrap}tr.h td{font-weight:600}.sm{font-size:12px;color:#8C8075;margin-top:2px}'
+    + '.btn{display:inline-block;padding:10px 18px;background:#6B1A1A;color:#fff;border-radius:10px;text-decoration:none}</style></head><body>' + body + '</body></html>');
+}
+
 const METRICS_CACHE_TTL = 120; /* seconds: brief cache for live provider data */
 
 async function apiMetrics(env, url) {
@@ -5212,6 +5422,15 @@ export default {
     if (path === '/api/weeks' && request.method === 'GET') {
       if (!loggedIn) return json({ error: 'auth' }, 401);
       return apiWeeks(env, url);
+    }
+    /* Paid wages from Xero pay runs, by the week worked (27 Nov 2026). Read-only. */
+    if (path === '/api/paid' && request.method === 'GET') {
+      if (!loggedIn) return json({ error: 'auth' }, 401);
+      return apiPaid(env, url);
+    }
+    if (path === '/check/payruns' && request.method === 'GET') {
+      if (!loggedIn) return Response.redirect(url.origin + '/', 302);
+      return payrunsCheckPage(env, url);
     }
     if (path === '/api/metrics' && request.method === 'GET') {
       if (!loggedIn) return json({ error: 'auth' }, 401);
