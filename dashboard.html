@@ -225,6 +225,8 @@ table.wk td.good { color: var(--c-green); font-weight: 500; }
 .wk-sm { font-size: 11px; color: var(--muted); font-weight: 400; margin-top: 2px; }
 .wk-sm.bad { color: var(--c-coral); }
 .wk-note { max-width: 760px; }
+.wk-allow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; background: var(--cream3); border: 1px solid var(--border-med); border-radius: 14px; padding: 14px 16px; margin: 0 0 1rem; font-size: 14px; color: var(--text); max-width: 760px; }
+.wk-allow .btn-primary-dash { text-decoration: none; }
 .m-avg { color: var(--text); }
 .screen-sub .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid rgba(107,26,26,0.20); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; vertical-align: -2px; }
 
@@ -681,6 +683,11 @@ function renderWeeks(root) {
     root.appendChild(el('p', 'screen-sub', state.weeksError ? 'The weekly figures couldn’t load just now. Press Refresh to try again.' : '<span class="spin"></span> Loading the weekly figures…'));
     return;
   }
+  if (state.paid && state.paid.connected && state.paid.allowed === false) {
+    var ask = el('div', 'wk-allow', '<b>Xero wages:</b> one more click in Xero so the dashboard can read your pay runs (read-only, it can’t change anything).');
+    var go = el('a', 'btn-primary-dash', 'Allow pay runs in Xero'); go.href = '/auth/accounting/start';
+    ask.appendChild(go); root.appendChild(ask);
+  }
   var weeks = state.weeks.weeks || [];
   var avg = wkAverage(weeks);
   var cols = [
@@ -689,7 +696,7 @@ function renderWeeks(root) {
     { k: 'acs', t: 'Avg spend', f: function (v) { return fmtMoney(v, true); } },
     { k: 'cogs', t: 'Cost of goods', pct: true, worse: 'up' },
     { k: 'wage', t: 'Wage %', pct: true, worse: 'up', sub: true },
-    { k: 'paid', t: 'Paid wages', pct: true, worse: 'up', paidSub: true },
+    { k: 'paid', t: 'Xero wages', pct: true, worse: 'up', paidSub: true },
     { k: 'overheads', t: 'Overheads', pct: true, worse: 'up' },
     { k: 'profit', t: 'Profit', pct: true, worse: 'down', money: true }
   ];
@@ -731,17 +738,12 @@ function renderWeeks(root) {
   });
   tbl.appendChild(tb); wrap.appendChild(tbl); root.appendChild(wrap);
   var notes = 'Red = 3 or more points worse than the 4-week average, green = 3 or more points better. Wage % shows K (kitchen) and F (front of house). Cost of goods counts bills by invoice date, so a big order lands in the week it was invoiced. Overheads use your 3-month daily average.';
-  notes += ' Paid wages = what Xero actually paid for that week’s work: the pay run for that pay period (paid the Tuesday or Wednesday after), wages + super, operational wages left out; super is shared by each person’s wages, so the K/F split of super is an estimate. Wage % is from Connecteam hours.';
+  notes += ' Xero wages = what Xero actually paid for that week’s work: the pay run for that pay period (paid the Tuesday or Wednesday after), wages + super, operational wages left out; super is shared by each person’s wages, so the K/F split of super is an estimate. Wage % is from Connecteam hours.';
   var pd = state.paid;
-  if (pd && pd.connected && pd.allowed === false) {
-    root.appendChild(el('p', 'set-note wk-note', esc(notes)));
-    root.appendChild(el('p', 'set-note wk-note', '<b>Paid wages need one more click in Xero.</b> It only lets the dashboard read your pay runs — it can’t change anything. <a href="/auth/accounting/start">Allow pay runs in Xero</a>'));
-    return;
-  }
-  if (pd && pd.error) notes += ' Paid wages: Xero didn’t answer just now; press Refresh.';
-  else if (pd && pd.behind) notes += ' Paid wages are still loading from Xero.';
-  else if (pd && pd.weeks && !(pd.opItems || []).length) notes += ' Paid wages: couldn’t find the operational wages pay item in Xero, so operational wages may be included — check the pay runs page.';
-  if (pd && pd.allowed) notes += ' Partial week: paid wages show once that week’s pay run is posted.';
+  if (pd && pd.error) notes += ' Xero wages: Xero didn’t answer just now; press Refresh.';
+  else if (pd && pd.behind) notes += ' Xero wages are still loading from Xero.';
+  else if (pd && pd.weeks && !(pd.opItems || []).length) notes += ' Xero wages: couldn’t find the operational wages pay item in Xero, so operational wages may be included — check the pay runs page.';
+  if (pd && pd.allowed) notes += ' Partial week: Xero wages show once that week’s pay run is posted.';
   if (!state.weeks.xeroOk) notes += ' Xero didn’t answer just now, so cost of goods, overheads and profit are missing.';
   if (!state.weeks.ctOk) notes += ' Connecteam didn’t answer just now, so wages and profit are missing.';
   if (weeks.some(function (w) { return w.revenue == null; })) notes += ' Weeks showing — for revenue are still loading from Square; press Refresh.';
