@@ -3,9 +3,10 @@
    copies it, so the record always matches what the person saw. To change the
    induction, edit this file and bump VERSION (it is printed on every record).
    Parts: core = everyone, foh = front of house, kitchen = kitchen.
-   Each section is { h: heading, html: body } - simple HTML only (p, ul, li, b). */
+   Each section is { h: heading, video?: clip name in public/induction-videos, html: body } - simple HTML only (p, ul, li, b).
+   Staff must watch every video in a part before they can tick that part. */
 
-const VERSION = '30 November 2026';
+const VERSION = '30 November 2026 (with videos)';
 
 const core = [
   { h: 'Your safety responsibilities', html: '<p>Under Victorian workplace health and safety law, Bainz Café must provide a safe workplace, and you must take reasonable care of your own safety and the safety of others. You must follow safety instructions, use the equipment provided, and report hazards and incidents. If you are unsure how to do something safely, stop and ask.</p>' },
@@ -26,20 +27,20 @@ const core = [
     + '<li>For any serious injury, call 000 first.</li>'
     + '<li>Tell the person in charge if you use anything from the kit, so it can be restocked.</li>'
     + '</ul>' },
-  { h: 'Reporting incidents, injuries and near misses', html: '<ul>'
+  { h: 'Reporting incidents, injuries and near misses', video: '05-speak-up', html: '<ul>'
     + '<li>Tell Tyler, or the person in charge on your shift, straight away. They will contact Linda or Dan if needed.</li>'
     + '<li>Complete the incident form in Connecteam on the same day.</li>'
     + '<li>Report near misses too, even if nobody was hurt.</li>'
     + '<li>Serious incidents must be reported to WorkSafe Victoria by management. Do not disturb the scene of a serious incident unless it is needed to help someone or make the area safe.</li>'
     + '</ul>' },
   { h: 'Reporting hazards', html: '<p>If you see something unsafe, such as broken equipment, a damaged cord, a spill or a blocked exit, fix it if it is safe and easy to do, and tell the person in charge. Do not use equipment you think is faulty. Tag it and report it.</p>' },
-  { h: 'Slips, trips, falls and footwear', html: '<ul>'
+  { h: 'Slips, trips, falls and footwear', video: '02-slips', html: '<ul>'
     + '<li><b>Uniform rule: non-slip, fully enclosed shoes must be worn on every shift.</b> No sandals, thongs, open-toe or canvas shoes. If you turn up in the wrong shoes, you may not be able to start your shift.</li>'
     + '<li>Clean up spills straight away and put out a wet floor sign.</li>'
     + '<li>Keep walkways, the cool room and storage areas tidy and free of boxes and cords.</li>'
     + '<li><b>Back of the venue: the concrete slope used to get to the cool room and the bins is very slippery when wet.</b> Walk slowly, keep your hands free where possible, and take extra care in rain or after hosing down.</li>'
     + '</ul>' },
-  { h: 'Manual handling', html: '<p>Common lifts include milk crates, oil drums, flour bags (up to about 20kg) and dishwasher trays.</p><ul>'
+  { h: 'Manual handling', video: '01-lifting', html: '<p>Common lifts include milk crates, oil drums, flour bags (up to about 20kg) and dishwasher trays.</p><ul>'
     + '<li>Bend your knees, keep the load close to your body, and do not twist while carrying.</li>'
     + '<li>Split heavy loads, such as milk crates, rather than lifting full stacks.</li>'
     + '<li>Ask for help with anything heavy or awkward.</li>'
@@ -50,7 +51,7 @@ const core = [
     + '<li>Floors can be wet and slippery. Take care.</li>'
     + '<li>Know how to open the door from the inside. Tell someone if the door or release is not working.</li>'
     + '</ul>' },
-  { h: 'Chemicals', html: '<ul>'
+  { h: 'Chemicals', video: '04-chemicals', html: '<ul>'
     + '<li>Only use cleaning chemicals as shown on the label and as trained.</li>'
     + '<li>Never mix chemicals or move them into unlabelled containers.</li>'
     + '<li><b>Never let the acid descalers come into contact with the dishwasher detergent.</b> The detergent contains chlorine, and together they give off toxic chlorine gas. Only Tyler, Dan or Rebecca descale the dishwasher, following the descaling card above the machine.</li>'
@@ -58,9 +59,9 @@ const core = [
     + '<li>Safety Data Sheets (SDS) for all chemicals are kept in Connecteam, under Files. They explain first aid, spills and safe use.</li>'
     + '<li>Store chemicals away from food, and keep acids on a separate shelf from the dishwasher detergent.</li>'
     + '</ul>' },
-  { h: 'Burns and hot surfaces', html: '<p>Hot water, the coffee machine, the dishwasher and kitchen equipment can all cause burns. Use cloths or gloves, warn others when carrying hot items, and run burns under cool running water for 20 minutes, then report it.</p>' },
+  { h: 'Burns and hot surfaces', video: '03-burns', html: '<p>Hot water, the coffee machine, the dishwasher and kitchen equipment can all cause burns. Use cloths or gloves, warn others when carrying hot items, and run burns under cool running water for 20 minutes, then report it.</p>' },
   { h: 'Alcohol and drugs', html: '<p>You must not come to work, or work, while affected by alcohol or drugs. If you take medication that may affect your ability to work safely, tell the person in charge.</p>' },
-  { h: 'Bullying, harassment and respect', html: '<p>Bainz Café does not accept bullying, harassment, sexual harassment or discrimination from staff or customers. If something happens to you or you see it, tell Tyler, Linda or Dan. Reports will be taken seriously and handled privately.</p>' },
+  { h: 'Bullying, harassment and respect', video: '06-respect', html: '<p>Bainz Café does not accept bullying, harassment, sexual harassment or discrimination from staff or customers. If something happens to you or you see it, tell Tyler, Linda or Dan. Reports will be taken seriously and handled privately.</p>' },
   { h: 'Speaking up, training and supervision', html: '<ul>'
     + '<li>You have the right to raise any safety concern without getting in trouble. Tell Tyler, Linda or Dan.</li>'
     + '<li>If a task feels unsafe, stop and ask before carrying on.</li>'
@@ -78,7 +79,7 @@ const core = [
 ];
 
 const foh = [
-  { h: 'Coffee machine, grinders, hot water and steam', html: '<ul>'
+  { h: 'Coffee machine, grinders, hot water and steam', video: '07-coffee', html: '<ul>'
     + '<li>The group heads, steam wand and hot water tap are extremely hot. Keep hands and arms clear when running them.</li>'
     + '<li>Purge the steam wand into a cloth away from yourself and others, and wipe it straight after use.</li>'
     + '<li>Never leave a jug under the steam wand unattended, and do not overfill milk jugs.</li>'
@@ -87,7 +88,7 @@ const foh = [
     + '<li><b>Before cleaning a coffee grinder, always switch it off and pull the plug out of the power point.</b> Never put your fingers near the burrs while it is plugged in.</li>'
     + '<li>Report any leaks, damaged parts or electrical issues to the person in charge straight away.</li>'
     + '</ul>' },
-  { h: 'Carrying hot drinks and food', html: '<ul>'
+  { h: 'Carrying hot drinks and food', video: '08-carrying', html: '<ul>'
     + '<li>Use a tray for more than two hot drinks.</li>'
     + '<li>Do not overload yourself with plates. Take two trips rather than one risky one.</li>'
     + '<li>Say "behind" or "hot" when moving past people, especially near the coffee machine and kitchen pass.</li>'
@@ -114,7 +115,7 @@ const foh = [
     + '<li>If someone demands money or threatens you, do not resist. Hand over the cash, stay calm, and call 000 once it is safe. Then tell the person in charge.</li>'
     + '<li>Your safety always comes before money or stock.</li>'
     + '</ul>' },
-  { h: 'Difficult or aggressive customers', html: '<ul>'
+  { h: 'Difficult or aggressive customers', video: '09-customers', html: '<ul>'
     + '<li>Stay calm and polite and do not argue.</li>'
     + '<li>If a customer becomes aggressive, abusive or threatening, step back and get Tyler or the person in charge straight away.</li>'
     + '<li>Do not try to physically remove anyone. If you feel unsafe, move away and call 000.</li>'
@@ -124,7 +125,7 @@ const foh = [
 ];
 
 const kitchen = [
-  { h: 'Knives', html: '<ul>'
+  { h: 'Knives', video: '10-knives', html: '<ul>'
     + '<li>Use the right knife for the job and keep knives sharp. A blunt knife slips more easily.</li>'
     + '<li>Always cut on a board, and put a damp cloth under it so it does not slide.</li>'
     + '<li>Cut away from your body and keep your fingers tucked in.</li>'
@@ -139,7 +140,7 @@ const kitchen = [
     + '<li>Open oven doors and lids away from your face to avoid steam.</li>'
     + '<li>For any burn, run it under cool running water for 20 minutes, then report it.</li>'
     + '</ul>' },
-  { h: 'Hot oil and pan fires', html: '<ul>'
+  { h: 'Hot oil and pan fires', video: '11-hot-oil', html: '<ul>'
     + '<li>Never leave a pan of hot oil unattended on the stove.</li>'
     + '<li>Dry food before it goes into hot oil, and lower it in gently, away from you, to avoid splashing.</li>'
     + '<li>Never put water near hot oil.</li>'
@@ -153,7 +154,7 @@ const kitchen = [
     + '<li>Switch off and unplug equipment before cleaning it, and let it cool first.</li>'
     + '<li>Guards on equipment, such as blenders and slicers, must stay in place. Never put your hands near moving blades.</li>'
     + '</ul>' },
-  { h: 'Food safety', html: '<ul>'
+  { h: 'Food safety', video: '12-food-safety', html: '<ul>'
     + '<li>All kitchen staff must hold a current Do Food Safely certificate, and complete the food safety training on Connecteam.</li>'
     + '<li>Wash your hands before starting, after handling raw food, rubbish or chemicals, and after breaks.</li>'
     + '<li>Keep raw and ready-to-eat food separate, and use the correct boards and utensils.</li>'

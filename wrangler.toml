@@ -21,6 +21,13 @@ rules = [
 # create`, no dashboard step. (Verify current auto-provision behaviour in
 # Cloudflare's docs at build time; for a plain local `wrangler deploy`, wrangler
 # 4+ also auto-creates it, or paste a real id here.)
+# Induction videos (30 Nov 2026): plain files in ./public, served by Cloudflare
+# straight from its static asset store (no Worker run, no size hit on the Worker).
+# Only exact file paths match (e.g. /induction-videos/01-lifting.mp4); every other
+# path still goes to worker.js.
+[assets]
+directory = "./public"
+
 [[kv_namespaces]]
 binding = "TOKENS"
 # id is omitted so the FIRST deploy/import auto-provisions the namespace (an empty

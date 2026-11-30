@@ -62,6 +62,13 @@ input:focus,button:focus-visible,.choice input:focus-visible + span{outline:2px 
 .sec ul{padding-left:20px;margin:6px 0}
 .sec li{margin:4px 0}
 .readtick{margin-top:20px}
+.vid{margin:10px 0 12px;display:flex;justify-content:center}
+.vid video{width:100%;max-width:340px;max-height:70vh;aspect-ratio:9/16;border-radius:14px;background:var(--ink);display:block}
+.vid-state{font-size:13px;color:var(--muted);text-align:center;margin:-4px 0 8px}
+.vid-state.ok{color:var(--ok);font-weight:600}
+.readtick .choice.locked{opacity:.55;cursor:not-allowed}
+.lockmsg{font-size:13px;color:var(--muted);margin-top:6px}
+
 .sig-wrap{display:grid;gap:8px}
 canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid var(--line);border-radius:var(--r);touch-action:none;display:block}
 .sig-wrap.bad canvas.sig{border-color:var(--err)}
@@ -84,7 +91,7 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
 
   <form id="form" novalidate>
     <h1 class="title">Safety at Bainz</h1>
-    <p class="lead">Go through this with Tyler, Dan or the person showing you around. It takes about 15 minutes. At the end, you both sign.</p>
+    <p class="lead">Go through this with Tyler, Dan or the person showing you around. Watch each short video, read the points under it, and tick each part. It takes about 15 minutes. At the end, you both sign.</p>
 
     <div class="block">
       <h2 class="group">Your details</h2>
@@ -167,16 +174,62 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
   function partById(id){ for (var i = 0; i < IND.parts.length; i++) if (IND.parts[i].id === id) return IND.parts[i]; return null; }
 
+  /* videos: a part's tick unlocks once every video in it has been watched (to 90%) */
+  var watched = {};
+  function partVideos(id){ return Array.prototype.slice.call(document.querySelectorAll('video[data-part="' + id + '"]')).map(function(v){ return v.getAttribute('data-v'); }); }
+  function lockTicks(){
+    document.querySelectorAll('[data-tick]').forEach(function(g){
+      var id = g.getAttribute('data-tick'), vids = partVideos(id);
+      var left = vids.filter(function(v){ return !watched[v]; }).length;
+      var box = g.querySelector('input'), lab = g.querySelector('.choice'), msg = g.querySelector('.lockmsg');
+      box.disabled = left > 0; lab.classList.toggle('locked', left > 0);
+      if (left > 0) box.checked = false;
+      msg.hidden = !(left > 0);
+      if (left > 0) msg.textContent = 'Watch the ' + (left === 1 ? 'last video' : left + ' videos') + ' in this part to unlock this tick.';
+    });
+  }
+  function markWatched(name){
+    if (watched[name]) return;
+    watched[name] = true;
+    var st = document.querySelector('[data-vstate="' + name + '"]'); if (st) { st.textContent = '✓ Watched'; st.classList.add('ok'); }
+    lockTicks();
+  }
+  function wireVideos(){
+    document.querySelectorAll('video[data-v]').forEach(function(v){
+      var name = v.getAttribute('data-v');
+      if (watched[name]) { var st = document.querySelector('[data-vstate="' + name + '"]'); if (st) st.classList.add('ok'); }
+      /* counts only what actually played (skipping ahead doesn't count) */
+      function seen(){ var t = 0, r = v.played; for (var i = 0; i < r.length; i++) t += r.end(i) - r.start(i); return t; }
+      function check(){ if (v.duration && seen() >= v.duration * 0.9) markWatched(name); }
+      v.addEventListener('timeupdate', check);
+      v.addEventListener('ended', check);
+      /* a video that can't load must never stop someone finishing */
+      v.addEventListener('error', function(){ markWatched(name); var st = document.querySelector('[data-vstate="' + name + '"]'); if (st) st.textContent = 'Video didn\u2019t load. Read the section below.'; });
+      v.addEventListener('play', function(){ document.querySelectorAll('video').forEach(function(o){ if (o !== v) o.pause(); }); });
+    });
+  }
+
   function render(){
     var ids = IND.roles[role] || [];
     var n = 0, out = '';
     ids.forEach(function(id){
       var p = partById(id); if (!p) return;
       out += '<section class="part" data-part="' + p.id + '"><h2>' + esc(p.title) + '</h2><p class="who">' + esc(p.who) + '</p>';
-      p.sections.forEach(function(s){ n++; out += '<div class="sec"><h3><span class="n">' + n + '.</span>' + esc(s.h) + '</h3>' + s.html + '</div>'; });
-      out += '<div class="choices readtick" data-tick="' + p.id + '"><label class="choice"><input type="checkbox" name="read" value="' + p.id + '"><span><b>I have read and understood ' + esc(p.title.replace(/:.*/, '')) + '</b></span></label><p class="group-msg">Tick to confirm you have read this part</p></div></section>';
+      var nv = 0;
+      p.sections.forEach(function(s){
+        n++;
+        var v = '';
+        if (s.video) {
+          nv++;
+          v = '<div class="vid"><video data-v="' + esc(s.video) + '" data-part="' + p.id + '" src="/induction-videos/' + esc(s.video) + '.mp4" poster="/induction-videos/' + esc(s.video) + '.jpg" controls playsinline preload="metadata"></video></div>'
+            + '<p class="vid-state" data-vstate="' + esc(s.video) + '">' + (watched[s.video] ? '✓ Watched' : 'Watch this short video') + '</p>';
+        }
+        out += '<div class="sec"><h3><span class="n">' + n + '.</span>' + esc(s.h) + '</h3>' + v + s.html + '</div>';
+      });
+      out += '<div class="choices readtick" data-tick="' + p.id + '" data-nv="' + nv + '"><label class="choice"><input type="checkbox" name="read" value="' + p.id + '"><span><b>I have read and understood ' + esc(p.title.replace(/:.*/, '')) + '</b></span></label><p class="lockmsg" hidden>Watch the videos in this part to unlock this tick.</p><p class="group-msg">Tick to confirm you have read this part</p></div></section>';
     });
     $('#parts').innerHTML = out;
+    wireVideos(); lockTicks();
     $('#signBlock').hidden = !ids.length;
     if (ids.length) requestAnimationFrame(function(){ pads.forEach(function(p){ p.size(); }); });
   }
@@ -248,6 +301,7 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
       fd.append('inductor', $('#inductor').value.trim());
       fd.append('version', IND.version);
       document.querySelectorAll('input[name=read]:checked').forEach(function(c){ fd.append('read', c.value); });
+      Object.keys(watched).forEach(function(k){ fd.append('watched', k); });
       if (b[0]) fd.append('signature', b[0], 'signature.png');
       if (b[1]) fd.append('inductorSignature', b[1], 'inductor-signature.png');
       return fetch('/api/induction', { method: 'POST', body: fd }).then(function(r){ return r.json(); });

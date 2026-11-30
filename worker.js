@@ -5348,7 +5348,7 @@ function indRecordHtml(r) {
   const parts = (indContent.roles[r.role] || []).map((id) => indContent.parts.find((x) => x.id === id)).filter(Boolean);
   let n = 0;
   const body = parts.map((part) => '<h2>' + p(part.title) + '</h2>'
-    + part.sections.map((s) => { n++; return '<h3>' + n + '. ' + p(s.h) + '</h3>' + s.html; }).join('')
+    + part.sections.map((s) => { n++; return '<h3>' + n + '. ' + p(s.h) + '</h3>' + (s.video ? '<p><i>Video "' + p(s.video) + '": ' + ((r.watched || []).includes(s.video) ? 'watched' : 'not recorded as watched') + '</i></p>' : '') + s.html; }).join('')
     + '<p><b>✓ ' + p(r.name) + ' ticked: "I have read and understood ' + p(part.title.replace(/:.*/, '')) + '"</b></p>').join('');
   return '<html><body style="font-family:Arial,sans-serif;font-size:11pt;color:#222">'
     + '<h1>Bainz Café – Staff Safety Induction</h1>'
@@ -5361,6 +5361,7 @@ function indRecordHtml(r) {
     + '<tr><td><b>Induction date</b></td><td>' + p(r.dateText) + '</td></tr>'
     + '<tr><td><b>Shown around by</b></td><td>' + p(r.inductor) + '</td></tr>'
     + '<tr><td><b>Induction version</b></td><td>' + p(indContent.version) + '</td></tr>'
+    + '<tr><td><b>Videos watched</b></td><td>' + (() => { const all = parts.flatMap((x) => x.sections.filter((y) => y.video).map((y) => y.video)); return all.filter((v) => (r.watched || []).includes(v)).length + ' of ' + all.length; })() + '</td></tr>'
     + '</table>'
     + body
     + '<h2>Sign off</h2>'
@@ -5390,6 +5391,7 @@ async function indSubmit(env, request) {
   const firstName = g('firstName', 40), lastName = g('lastName', 40), email = g('email', 120), role = g('role', 10);
   const date = g('date', 10), inductor = g('inductor', 60);
   const read = form.getAll('read').map(String);
+  const watchedVids = form.getAll('watched').map(String).filter((v) => /^[0-9a-z-]{3,40}$/.test(v));
   if (!firstName || !lastName) return json({ ok: false, error: 'Add your first and last name.' }, 400);
   if (!obEmailOk(email)) return json({ ok: false, error: 'Add a valid email address.' }, 400);
   if (!indContent.roles[role]) return json({ ok: false, error: 'Choose where you work.' }, 400);
@@ -5407,7 +5409,7 @@ async function indSubmit(env, request) {
   const name = (firstName + ' ' + lastName).replace(/\s+/g, ' ');
   const now = new Date();
   const dateText = new Date(date + 'T12:00:00Z').toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const rec = { name, email, role, date, dateText, inductor, sig, isig, stamp: obMelStamp(now), ua: (request.headers.get('User-Agent') || '').slice(0, 160) };
+  const rec = { name, email, role, date, dateText, inductor, sig, isig, watched: watchedVids, stamp: obMelStamp(now), ua: (request.headers.get('User-Agent') || '').slice(0, 160) };
   const fileName = name + ' - Safety Induction (' + date + ')';
   let folder, doc;
   try {
