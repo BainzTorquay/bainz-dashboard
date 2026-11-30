@@ -127,6 +127,13 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <p class="muted" id="kitchenMsg" style="margin:0" hidden></p>
   </section>
 
+  <section class="card" id="indCard">
+    <h2>Staff safety induction</h2>
+    <p class="muted" style="margin:0">Open this link with the staff member on your phone or the iPad, or send it to them. They choose front of house, kitchen or both and only see their parts. You both sign at the end, and the signed PDF goes into their folder in Bainz Staff Records.</p>
+    <div class="newlink"><code id="indUrl"></code><div><a class="btn small" id="indOpen" href="/induction" target="_blank" rel="noopener">Open the induction</a> <button class="btn ghost small" type="button" id="indCopy">Copy link</button> <span class="muted" id="indCopied"></span></div></div>
+    <div class="list" id="indList"></div>
+  </section>
+
   <section class="card" id="teamCard">
     <h2>Current staff: update their records</h2>
     <p class="muted" style="margin:0">Your active employees from Xero. Tick who to send the records form to. Their details come filled in from Xero; for tax, super and bank they tick No change needed or update them, and any changes go straight to Xero.</p>
@@ -177,6 +184,13 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       else if (d.drive.keysSet) { $('#driveText').textContent = 'Sign in as hello@bainz.au and click Allow.'; $('#driveAct').innerHTML = '<a class="btn small" href="/auth/drive/start">Connect Google Drive</a>'; }
       else { $('#driveText').textContent = 'Waiting for the Google setup step.'; $('#driveAct').innerHTML = '<span class="pill wait">Not set up</span>'; }
 
+      var inds = d.inductions || [];
+      $('#indList').innerHTML = inds.length ? inds.map(function(i){
+        var r = i.role === 'both' ? 'Front of house + kitchen' : i.role === 'kitchen' ? 'Kitchen' : 'Front of house';
+        var open = (!d.manager && i.fileUrl) ? '<a class="btn ghost small" href="'+esc(i.fileUrl)+'" target="_blank" rel="noopener">Open signed copy</a>' : '<span class="pill ok">Saved</span>';
+        return '<div class="item"><div class="row"><div><b>'+esc(i.name)+'</b> · '+esc(r)+'<div class="muted">'+esc(new Date(i.date+'T12:00:00').toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'}))+' · shown around by '+esc(i.inductor)+'</div></div>'+open+'</div></div>';
+      }).join('') : '<p class="empty">No inductions completed yet.</p>';
+
       var tp = d.tfnPending || [];
       $('#tfnCard').hidden = !tp.length;
       $('#tfnList').innerHTML = tp.map(function(p){
@@ -202,6 +216,11 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     });
   }
 
+  $('#indUrl').textContent = location.origin + '/induction';
+  $('#indCopy').addEventListener('click', function(){
+    var t = $('#indUrl').textContent;
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ $('#indCopied').textContent = 'Copied'; });
+  });
   $('#mk').addEventListener('submit', function(e){
     e.preventDefault();
     var em = $('#em').value.trim(), err = $('#mkErr'); err.hidden = true;

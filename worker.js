@@ -48,6 +48,8 @@ import cateringAdminHtml from './catering-admin.html';
    /vendor/pdf-lib.mjs: the signed contract PDF is put together on the signer's
    device (13 Nov 2026), because the free plan allows only ~10 ms of Worker CPU */
 import pdfLibJs from './vendor/pdf-lib.min.js.txt';
+import inductionHtml from './induction.html';
+import indContent from './induction-content.js';
 
 /* ----------------------------------------------------------------------------
    Provider adapters - THE PART YOU BUILD.
@@ -4511,6 +4513,7 @@ async function obStaffStatus(env) {
     xero: { connected: !!(x && x.access_token), payroll: !!(x && /payroll\.employees/.test(x.scope || '')) },
     drive: { connected: !!(g && g.refresh_token), mail: !!(g && g.refresh_token && /gmail\.send/.test(g.scope || '')), keysSet: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) },
     links, subs,
+    inductions: ((await env.TOKENS.get('ind:index', 'json')) || []).slice(0, 40),
     tfnPending: ((await env.TOKENS.get('tfn:pending', 'json')) || []).map((p) => ({ id: p.id, name: p.name, submittedAt: p.submittedAt, dueAt: p.dueAt }))
   };
 }
@@ -4906,6 +4909,7 @@ async function obStaffRoute(env, request, url, path, manager) {
       xero: { connected: st.xero.connected, payroll: st.xero.payroll },
       drive: { connected: st.drive.connected, mail: st.drive.mail, keysSet: st.drive.keysSet },
       links: st.links,
+      inductions: (st.inductions || []).map((i) => ({ name: i.name, role: i.role, date: i.date, inductor: i.inductor, at: i.at })),
       subs: st.subs.map((x) => ({ id: x.id, name: x.name, role: x.role, media: x.media || '', submittedAt: x.submittedAt,
         existing: !!x.existing, contract: x.contract ? { title: x.contract.title } : null, xero: { ok: !!(x.xero && x.xero.ok), startDate: x.xero && x.xero.startDate, changed: (x.xero && x.xero.changed) || [] }, drive: { ok: !!(x.drive && x.drive.ok) } }))
     });
@@ -5329,6 +5333,126 @@ async function catAdminRoute(env, request, url, path) {
   return json({ ok: true });
 }
 
+/* ================= Staff safety induction (30 Nov 2026) =================
+   OWNER REQUEST 30 Nov 2026: staff open /induction (no login, same idea as the
+   QR ordering page), enter first name, last name, email, tick front of house /
+   kitchen / both, and see only the parts for their role (core always). At the
+   end: date, their signature, the name + signature of the person showing them
+   around. Saved as a PDF in their "First Last" folder in Bainz Staff Records
+   (same folder the new starter form uses), copy emailed to them, notice to
+   hello@bainz.au. Words live in induction-content.js (one place). */
+const IND_RATE_PER_HOUR = 30;
+function indBootJson() { return JSON.stringify(indContent).replace(/</g, '\\u003c'); }
+function indRecordHtml(r) {
+  const p = (s) => obEsc(s);
+  const parts = (indContent.roles[r.role] || []).map((id) => indContent.parts.find((x) => x.id === id)).filter(Boolean);
+  let n = 0;
+  const body = parts.map((part) => '<h2>' + p(part.title) + '</h2>'
+    + part.sections.map((s) => { n++; return '<h3>' + n + '. ' + p(s.h) + '</h3>' + s.html; }).join('')
+    + '<p><b>✓ ' + p(r.name) + ' ticked: "I have read and understood ' + p(part.title.replace(/:.*/, '')) + '"</b></p>').join('');
+  return '<html><body style="font-family:Arial,sans-serif;font-size:11pt;color:#222">'
+    + '<h1>Bainz Café – Staff Safety Induction</h1>'
+    + '<p>Jenik Hospitality Pty Ltd trading as Bainz Café, 4 Baines Crescent, Torquay VIC 3228</p>'
+    + '<table border="1" cellpadding="6" style="border-collapse:collapse">'
+    + '<tr><td><b>Staff member</b></td><td>' + p(r.name) + '</td></tr>'
+    + '<tr><td><b>Email</b></td><td>' + p(r.email) + '</td></tr>'
+    + '<tr><td><b>Works in</b></td><td>' + p(indContent.roleNames[r.role]) + '</td></tr>'
+    + '<tr><td><b>Parts completed</b></td><td>' + p(parts.map((x) => x.title).join('; ')) + '</td></tr>'
+    + '<tr><td><b>Induction date</b></td><td>' + p(r.dateText) + '</td></tr>'
+    + '<tr><td><b>Shown around by</b></td><td>' + p(r.inductor) + '</td></tr>'
+    + '<tr><td><b>Induction version</b></td><td>' + p(indContent.version) + '</td></tr>'
+    + '</table>'
+    + body
+    + '<h2>Sign off</h2>'
+    + '<p><b>Staff member:</b> ' + p(indContent.staffDeclaration) + '</p>'
+    + (r.sig ? '<p><img src="' + r.sig + '" width="260" alt="signature"></p>' : '')
+    + '<p>' + p(r.name) + ' · ' + p(r.dateText) + '</p>'
+    + '<p><b>Person showing them around:</b> ' + p(indContent.inductorDeclaration) + '</p>'
+    + (r.isig ? '<p><img src="' + r.isig + '" width="260" alt="signature"></p>' : '')
+    + '<p>' + p(r.inductor) + ' · ' + p(r.dateText) + '</p>'
+    + '<p style="font-size:9pt;color:#666">Submitted online at /induction on ' + p(r.stamp) + ' (Melbourne time). Device: ' + p(r.ua) + '</p>'
+    + '</body></html>';
+}
+async function indPngDataUrl(file) {
+  if (!file || typeof file !== 'object' || !file.size || file.size > 400000) return '';
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  return 'data:image/png;base64,' + btoa(bin);
+}
+async function indSubmit(env, request) {
+  const hourKey = 'ind:rate:' + new Date().toISOString().slice(0, 13);
+  const used = Number(await env.TOKENS.get(hourKey)) || 0;
+  if (used >= IND_RATE_PER_HOUR) return json({ ok: false, error: 'Too many inductions this hour. Try again a bit later.' }, 429);
+  await env.TOKENS.put(hourKey, String(used + 1), { expirationTtl: 7200 });
+
+  let form; try { form = await request.formData(); } catch (e) { return json({ ok: false, error: 'That didn’t arrive in one piece. Try again.' }, 400); }
+  const g = (k, max) => String(form.get(k) || '').trim().slice(0, max);
+  const firstName = g('firstName', 40), lastName = g('lastName', 40), email = g('email', 120), role = g('role', 10);
+  const date = g('date', 10), inductor = g('inductor', 60);
+  const read = form.getAll('read').map(String);
+  if (!firstName || !lastName) return json({ ok: false, error: 'Add your first and last name.' }, 400);
+  if (!obEmailOk(email)) return json({ ok: false, error: 'Add a valid email address.' }, 400);
+  if (!indContent.roles[role]) return json({ ok: false, error: 'Choose where you work.' }, 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ ok: false, error: 'Add the date.' }, 400);
+  if (!inductor) return json({ ok: false, error: 'Add the name of the person showing you around.' }, 400);
+  const missing = indContent.roles[role].filter((id) => !read.includes(id));
+  if (missing.length) return json({ ok: false, error: 'Tick that you have read every part.' }, 400);
+  const sig = await indPngDataUrl(form.get('signature'));
+  const isig = await indPngDataUrl(form.get('inductorSignature'));
+  if (!sig || !isig) return json({ ok: false, error: 'Both signatures are needed.' }, 400);
+
+  const g2 = await getTokens(env, 'drive');
+  if (!g2 || !g2.refresh_token) return json({ ok: false, error: 'The induction can’t be saved right now. Please tell Linda.' }, 503);
+
+  const name = (firstName + ' ' + lastName).replace(/\s+/g, ' ');
+  const now = new Date();
+  const dateText = new Date(date + 'T12:00:00Z').toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const rec = { name, email, role, date, dateText, inductor, sig, isig, stamp: obMelStamp(now), ua: (request.headers.get('User-Agent') || '').slice(0, 160) };
+  const fileName = name + ' - Safety Induction (' + date + ')';
+  let folder, doc;
+  try {
+    folder = await obPersonFolder(env, name);
+    doc = await obPutDoc(env, folder.id, fileName, indRecordHtml(rec));
+  } catch (e) {
+    try { await obSendMail(env, OB_NOTIFY, 'Bainz: a safety induction did not save', '<p>' + obEsc(name) + ' (' + obEsc(email) + ') finished the safety induction on ' + obEsc(dateText) + ' with ' + obEsc(inductor) + ', but it could not be saved to Google Drive: ' + obEsc((e && e.message) || 'failed') + '.</p><p>Ask them to do it again once Drive is working (check New staff → Connections).</p>'); } catch (e2) {}
+    return json({ ok: false, error: 'It didn’t save to your staff file. Please try again, or tell Linda.' }, 502);
+  }
+
+  /* copy to the staff member (PDF attached when the PDF step worked) */
+  let emailed = false;
+  try {
+    const hi = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+      + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p><p>Hi ' + obEsc(firstName) + ',</p>'
+      + '<p>Thanks for completing the Bainz safety induction on ' + obEsc(dateText) + '. Your signed copy is attached. Keep it handy, and ask Tyler, Dan or Linda if anything is unclear.</p>'
+      + '<p>Linda<br>Bainz · 4 Baines Crescent, Torquay</p></div>';
+    if (doc.pdf) {
+      const bytes = await obDriveBytes(env, doc.id);
+      await obSendMailFiles(env, email, 'Your Bainz safety induction', hi, [{ name: fileName + '.pdf', type: 'application/pdf', bytes }]);
+    } else await obSendMail(env, email, 'Your Bainz safety induction', hi);
+    emailed = true;
+  } catch (e) {}
+  try {
+    await obSendMail(env, OB_NOTIFY, 'Bainz: safety induction completed – ' + name,
+      '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5">'
+      + '<p><b>' + obEsc(name) + '</b> completed the safety induction.</p>'
+      + '<p>Works in: ' + obEsc(indContent.roleNames[role]) + '<br>Date: ' + obEsc(dateText) + '<br>Shown around by: ' + obEsc(inductor) + '<br>Email: ' + obEsc(email) + (emailed ? ' (copy sent)' : ' (copy NOT sent)') + '</p>'
+      + '<p><a href="' + obEsc(doc.webViewLink || '') + '">Open the signed induction</a> · <a href="' + obEsc(folder.webViewLink || '') + '">Open their folder</a></p></div>');
+  } catch (e) {}
+
+  const idx = (await env.TOKENS.get('ind:index', 'json')) || [];
+  idx.unshift({ id: obCode().slice(0, 12), name, email, role, date, inductor, at: now.toISOString(), fileUrl: doc.webViewLink || '', folderUrl: folder.webViewLink || '', emailed });
+  await env.TOKENS.put('ind:index', JSON.stringify(idx.slice(0, 300)));
+  return json({ ok: true, emailed });
+}
+async function indRoute(env, request, path) {
+  if (path === '/induction') return htmlResponse(inductionHtml.replace('/*__BOOT__*/null', indBootJson()));
+  if (path === '/api/induction' && request.method === 'POST') {
+    try { return await indSubmit(env, request); }
+    catch (e) { return json({ ok: false, error: 'That didn’t save. Try again, or tell Linda.' }, 500); }
+  }
+  return json({ error: 'not found' }, 404);
+}
+
 /* ---------------- Router ---------------- */
 
 function json(obj, status) {
@@ -5357,6 +5481,8 @@ export default {
        link the owner creates on /staff. */
     if (path.startsWith('/join/') || path.startsWith('/api/join/')) return obJoinRoute(env, request, url, path);
     if (path.startsWith('/start/') || path.startsWith('/api/start/')) return obStartRoute(env, request, url, path);
+    /* Staff safety induction (30 Nov 2026): public, anyone with the link. */
+    if (path === '/induction' || path === '/api/induction') return indRoute(env, request, path);
     /* Kitchen close / reopen (29 Oct 2026): public through the QR code only. */
     if (path.startsWith('/k/') || path.startsWith('/api/k/') || path === '/ordering' || path.startsWith('/api/ordering')) return koRoute(env, request, path);
     /* Catering (6 Nov 2026): public inquiry form + each customer's own order link. */

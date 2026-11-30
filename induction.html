@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Bainz Safety Induction</title>
+<style>
+/* Staff safety induction (30 Nov 2026). Same look as the new starter form: cream ground, mahogany type. */
+@font-face{font-family:"Kilimanjaro Caps";src:url(/brand/kili-caps.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"Eighties Comeback";src:url(/brand/eighties.woff2) format("woff2");font-weight:300 900;font-stretch:50% 100%;font-display:swap}
+:root{
+  --bg:#FDF7EE; --surface:#FDF7EE; --blush:#F0DACB; --ink:#6B1A1A; --muted:#8C4A44;
+  --brand:#6B1A1A; --brand-ink:#FDF7EE; --line:#E3C9BA; --field:#FFFBF5;
+  --ok:#3E6B35; --err:#B3261E; --focus:#6B1A1A; color-scheme:light;
+  --heading:"Kilimanjaro Caps","Eighties Comeback","Arial Narrow",sans-serif;
+  --display:"Eighties Comeback","Arial Narrow",system-ui,sans-serif;
+  --body:"Eighties Comeback",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --r:10px;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:0 48px}
+.wrap{max-width:620px;margin:0 auto}
+header.top{padding-block:28px 8px}
+.wordmark{margin:0;color:var(--brand)}
+.wordmark svg{height:30px;width:auto;display:block}
+.wordmark small{display:block;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600;margin-top:2px}
+h1.title{font-family:var(--heading);font-weight:400;text-transform:uppercase;font-size:40px;line-height:1.15;margin:18px 0 6px;text-wrap:balance}
+.lead{color:var(--muted);margin:0 0 8px}
+.block{margin-top:36px;padding-top:26px;border-top:1.5px solid var(--line)}
+h2.group{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:0 0 14px}
+.fields{display:grid;gap:16px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:440px){.two{grid-template-columns:1fr}}
+.f{display:grid;gap:6px;min-width:0}
+label.l{font-weight:600;font-size:15px}
+input[type=text],input[type=email],input[type=date]{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:var(--r);padding:12px 14px;min-height:48px}
+input:focus,button:focus-visible,.choice input:focus-visible + span{outline:2px solid var(--focus);outline-offset:2px}
+.f.bad input{border-color:var(--err)}
+.msg{font-size:13px;color:var(--err);display:none}
+.f.bad .msg{display:block}
+.hint{font-size:13px;color:var(--muted)}
+.choices{display:grid;gap:10px}
+.choice{display:flex;gap:12px;align-items:flex-start;background:var(--surface);border:1.5px solid var(--line);border-radius:var(--r);padding:14px;cursor:pointer}
+.choice input{margin-top:3px;accent-color:var(--brand);width:18px;height:18px;flex:none}
+.choice span{display:grid;gap:2px;min-width:0}
+.choice b{font-weight:600}
+.choice small{color:var(--muted);font-size:13px}
+.choice:has(input:checked){border-color:var(--brand);background:var(--blush)}
+.bad .choice,.choice.bad{border-color:var(--err)}
+.group-msg{font-size:13px;color:var(--err);display:none;margin-top:4px}
+.bad .group-msg,.choice.bad + .group-msg{display:block}
+.part{margin-top:36px;padding-top:26px;border-top:1.5px solid var(--line)}
+.part h2{font-family:var(--heading);font-weight:400;text-transform:uppercase;font-size:30px;line-height:1.15;margin:0 0 4px}
+.part .who{font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:0 0 10px}
+.sec h3{font-size:17px;margin:22px 0 6px}
+.sec h3 .n{color:var(--muted);font-weight:600;margin-right:6px}
+.sec p,.sec li{font-size:15px}
+.sec p{margin:6px 0}
+.sec ul{padding-left:20px;margin:6px 0}
+.sec li{margin:4px 0}
+.readtick{margin-top:20px}
+.sig-wrap{display:grid;gap:8px}
+canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid var(--line);border-radius:var(--r);touch-action:none;display:block}
+.sig-wrap.bad canvas.sig{border-color:var(--err)}
+.sig-wrap.bad .msg{display:block}
+.sig-row{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.linkbtn{background:none;border:0;color:var(--brand);font:inherit;font-weight:600;cursor:pointer;padding:6px 0}
+.btn{font:inherit;font-weight:700;border-radius:999px;padding:14px 22px;min-height:50px;cursor:pointer;border:1.5px solid var(--brand);background:var(--brand);color:var(--brand-ink);width:100%}
+.btn[disabled]{opacity:.6;cursor:wait}
+.sendmsg{font-size:14px;color:var(--err);margin-top:12px}
+.done{text-align:center;padding-block:60px}
+.done h1{font-family:var(--heading);font-weight:400;text-transform:uppercase;font-size:40px;margin:0 0 10px}
+.done .seal{font-weight:800;width:64px;height:64px;border-radius:50%;background:var(--brand);color:var(--brand-ink);display:grid;place-items:center;margin:0 auto 18px;font-size:28px}
+.foot{margin-top:36px;font-size:12px;color:var(--muted);text-align:center}
+</style>
+</head><body>
+<div class="wrap">
+  <header class="top">
+    <div class="wordmark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="22 -731 2262 731" role="img" aria-label="Bainz."><path fill="currentColor" d="M22 -715V-13C22 -5 27 0 33 0H187C351 2 517 -14 521 -207C522 -294 487 -353 431 -391C468 -424 490 -473 490 -544C489 -713 351 -730 187 -728H33C27 -728 22 -723 22 -715ZM187 -314C314 -321 334 -290 335 -223C336 -146 269 -136 187 -140ZM315 -529C314 -458 256 -444 187 -445V-605C256 -605 316 -595 315 -529Z M696 -7C732 -7 764 -18 789 -36V-13C789 -5 794 0 800 0H943C950 0 954 -5 954 -13V-209C962 -469 871 -513 772 -529C759 -531 745 -532 732 -532C664 -532 601 -508 576 -486C573 -483 572 -478 573 -474L593 -367C595 -358 601 -354 608 -357C631 -366 679 -382 717 -375C764 -365 781 -341 787 -308C763 -324 732 -332 696 -332C603 -332 544 -276 544 -175C544 -75 603 -7 696 -7ZM749 -226C777 -226 789 -207 789 -175C789 -144 777 -124 749 -124C722 -124 703 -144 703 -175C703 -207 722 -226 749 -226Z M998 -512V-13C998 -5 1003 0 1009 0H1161C1167 0 1172 -5 1172 -13V-512C1172 -520 1167 -525 1161 -525H1009C1003 -525 998 -520 998 -512ZM997 -642C997 -588 1032 -552 1085 -552C1138 -552 1174 -588 1174 -642C1174 -696 1138 -731 1085 -731C1032 -731 997 -696 997 -642Z M1216 -13C1216 -5 1221 0 1227 0H1379C1385 0 1390 -5 1390 -13V-330C1390 -330 1395 -365 1417 -372C1461 -384 1459 -301 1459 -235V-13C1459 -5 1464 0 1470 0H1622C1628 0 1633 -5 1633 -13V-235C1635 -402 1617 -534 1503 -533C1450 -533 1413 -505 1390 -473V-512C1390 -520 1385 -525 1379 -525H1227C1221 -525 1216 -520 1216 -512Z M1679 0H2065C2071 0 2076 -5 2076 -13V-145C2076 -153 2071 -158 2065 -158H1912L2088 -505C2094 -517 2090 -525 2079 -525H1700C1693 -525 1689 -520 1689 -512V-380C1689 -372 1693 -367 1700 -367H1845L1670 -20C1664 -8 1668 0 1679 0Z M2117 -103C2117 -41 2150 0 2201 0C2251 0 2284 -41 2284 -103C2284 -165 2251 -206 2201 -206C2150 -206 2117 -165 2117 -103Z"/></svg><small>Staff safety induction</small></div>
+  </header>
+
+  <form id="form" novalidate>
+    <h1 class="title">Safety at Bainz</h1>
+    <p class="lead">Go through this with Tyler, Dan or the person showing you around. It takes about 15 minutes. At the end, you both sign.</p>
+
+    <div class="block">
+      <h2 class="group">Your details</h2>
+      <div class="fields">
+        <div class="two">
+          <div class="f" id="fFirst"><label class="l" for="firstName">First name</label><input type="text" id="firstName" autocomplete="given-name" maxlength="40"><span class="msg">Add your first name</span></div>
+          <div class="f" id="fLast"><label class="l" for="lastName">Last name</label><input type="text" id="lastName" autocomplete="family-name" maxlength="40"><span class="msg">Add your last name</span></div>
+        </div>
+        <div class="f" id="fEmail"><label class="l" for="email">Email</label><input type="email" id="email" autocomplete="email" maxlength="120"><span class="hint">We email you a copy of your signed induction.</span><span class="msg">Add a valid email address</span></div>
+      </div>
+    </div>
+
+    <div class="block">
+      <h2 class="group">Where do you work?</h2>
+      <div class="choices" id="roleGroup">
+        <label class="choice"><input type="radio" name="role" value="foh"><span><b>Front of house</b><small>Coffee, floor, counter</small></span></label>
+        <label class="choice"><input type="radio" name="role" value="kitchen"><span><b>Kitchen (back of house)</b></span></label>
+        <label class="choice"><input type="radio" name="role" value="both"><span><b>Both</b></span></label>
+        <p class="group-msg">Choose where you work</p>
+      </div>
+    </div>
+
+    <div id="parts"></div>
+
+    <div class="block" id="signBlock" hidden>
+      <h2 class="group">Sign off</h2>
+      <div class="fields">
+        <div class="f" id="fDate"><label class="l" for="date">Date</label><input type="date" id="date"><span class="msg">Add the date</span></div>
+
+        <div class="choices" id="declGroup">
+          <label class="choice"><input type="checkbox" id="decl"><span><b>I confirm</b><small id="declText"></small></span></label>
+          <p class="group-msg">Tick to confirm</p>
+        </div>
+        <div class="sig-wrap" id="sigBox">
+          <label class="l" for="sig">Your signature</label>
+          <canvas class="sig" id="sig" aria-label="Your signature pad. Sign with your finger or mouse."></canvas>
+          <div class="sig-row"><span>Sign above</span><button type="button" class="linkbtn" data-clear="sig">Clear</button></div>
+          <span class="msg">Sign above</span>
+        </div>
+
+        <h2 class="group" style="margin-top:18px">Person showing you around</h2>
+        <div class="f" id="fInd"><label class="l" for="inductor">Their name</label><input type="text" id="inductor" maxlength="60" placeholder="For example Tyler Shaw"><span class="msg">Add the name of the person showing you around</span></div>
+        <div class="choices" id="iDeclGroup">
+          <label class="choice"><input type="checkbox" id="iDecl"><span><b>Person showing them around</b><small id="iDeclText"></small></span></label>
+          <p class="group-msg">Tick to confirm</p>
+        </div>
+        <div class="sig-wrap" id="isigBox">
+          <label class="l" for="isig">Their signature</label>
+          <canvas class="sig" id="isig" aria-label="Signature pad for the person showing you around."></canvas>
+          <div class="sig-row"><span>Sign above</span><button type="button" class="linkbtn" data-clear="isig">Clear</button></div>
+          <span class="msg">Sign above</span>
+        </div>
+
+        <button class="btn" type="submit" id="send">Finish and save</button>
+        <p class="sendmsg" id="sendMsg" hidden></p>
+      </div>
+    </div>
+  </form>
+
+  <div class="done" id="done" hidden>
+    <div class="seal">✓</div>
+    <h1>All done</h1>
+    <p class="lead" id="doneText">Your signed induction has been saved to your staff file.</p>
+  </div>
+
+  <p class="foot" id="foot"></p>
+</div>
+<script>
+(function(){
+  var IND = /*__BOOT__*/null;
+  var $ = function(s){ return document.querySelector(s); };
+  var role = '';
+  $('#declText').textContent = IND.staffDeclaration;
+  $('#iDeclText').textContent = IND.inductorDeclaration;
+  $('#foot').textContent = 'Bainz Café · 4 Baines Crescent, Torquay · Induction version ' + IND.version;
+  function pad(n){ return (n < 10 ? '0' : '') + n; }
+  var now = new Date();
+  $('#date').value = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function partById(id){ for (var i = 0; i < IND.parts.length; i++) if (IND.parts[i].id === id) return IND.parts[i]; return null; }
+
+  function render(){
+    var ids = IND.roles[role] || [];
+    var n = 0, out = '';
+    ids.forEach(function(id){
+      var p = partById(id); if (!p) return;
+      out += '<section class="part" data-part="' + p.id + '"><h2>' + esc(p.title) + '</h2><p class="who">' + esc(p.who) + '</p>';
+      p.sections.forEach(function(s){ n++; out += '<div class="sec"><h3><span class="n">' + n + '.</span>' + esc(s.h) + '</h3>' + s.html + '</div>'; });
+      out += '<div class="choices readtick" data-tick="' + p.id + '"><label class="choice"><input type="checkbox" name="read" value="' + p.id + '"><span><b>I have read and understood ' + esc(p.title.replace(/:.*/, '')) + '</b></span></label><p class="group-msg">Tick to confirm you have read this part</p></div></section>';
+    });
+    $('#parts').innerHTML = out;
+    $('#signBlock').hidden = !ids.length;
+    if (ids.length) requestAnimationFrame(function(){ pads.forEach(function(p){ p.size(); }); });
+  }
+  document.querySelectorAll('input[name=role]').forEach(function(r){
+    r.addEventListener('change', function(){
+      var keep = {}; document.querySelectorAll('input[name=read]:checked').forEach(function(c){ keep[c.value] = 1; });
+      role = r.value; $('#roleGroup').classList.remove('bad'); render();
+      document.querySelectorAll('input[name=read]').forEach(function(c){ if (keep[c.value]) c.checked = true; });
+    });
+  });
+  document.addEventListener('change', function(e){
+    var t = e.target.closest('.choices'); if (t && e.target.checked) t.classList.remove('bad');
+  });
+
+  /* signature pads */
+  function Pad(id){
+    var cv = document.getElementById(id), ctx = cv.getContext('2d'), drawing = false, last = null, me = this;
+    me.signed = false;
+    me.size = function(){
+      var r = cv.getBoundingClientRect(); if (!r.width) return;
+      var img = me.signed ? cv.toDataURL() : null, dpr = window.devicePixelRatio || 1;
+      cv.width = r.width * dpr; cv.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#2A1512';
+      if (img) { var i = new Image(); i.onload = function(){ ctx.drawImage(i, 0, 0, r.width, r.height); }; i.src = img; }
+    };
+    var pt = function(e){ var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener('pointerdown', function(e){ drawing = true; last = pt(e); cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', function(e){ if (!drawing) return; var p = pt(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; me.signed = true; cv.parentNode.classList.remove('bad'); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(t){ cv.addEventListener(t, function(){ drawing = false; }); });
+    me.clear = function(){ ctx.clearRect(0, 0, cv.width, cv.height); me.signed = false; };
+    me.blob = function(){ return new Promise(function(res){ cv.toBlob(res, 'image/png'); }); };
+  }
+  var sig = new Pad('sig'), isig = new Pad('isig'), pads = [sig, isig];
+  document.querySelectorAll('[data-clear]').forEach(function(b){ b.addEventListener('click', function(){ (b.getAttribute('data-clear') === 'sig' ? sig : isig).clear(); }); });
+  window.addEventListener('resize', function(){ pads.forEach(function(p){ p.size(); }); });
+
+  function check(){
+    var first = null, bad = function(el){ el.classList.add('bad'); if (!first) first = el; };
+    document.querySelectorAll('.bad').forEach(function(el){ el.classList.remove('bad'); });
+    if (!$('#firstName').value.trim()) bad($('#fFirst'));
+    if (!$('#lastName').value.trim()) bad($('#fLast'));
+    if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/.test($('#email').value.trim())) bad($('#fEmail'));
+    if (!role) bad($('#roleGroup'));
+    document.querySelectorAll('[data-tick]').forEach(function(g){ if (!g.querySelector('input').checked) bad(g); });
+    if (role) {
+      if (!$('#date').value) bad($('#fDate'));
+      if (!$('#decl').checked) bad($('#declGroup'));
+      if (!sig.signed) bad($('#sigBox'));
+      if (!$('#inductor').value.trim()) bad($('#fInd'));
+      if (!$('#iDecl').checked) bad($('#iDeclGroup'));
+      if (!isig.signed) bad($('#isigBox'));
+    }
+    if (first) first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return !first;
+  }
+
+  $('#form').addEventListener('submit', function(e){
+    e.preventDefault();
+    var msg = $('#sendMsg'); msg.hidden = true;
+    if (!check()) return;
+    var btn = $('#send'); btn.disabled = true; btn.textContent = 'Saving…';
+    Promise.all([sig.blob(), isig.blob()]).then(function(b){
+      var fd = new FormData();
+      fd.append('firstName', $('#firstName').value.trim());
+      fd.append('lastName', $('#lastName').value.trim());
+      fd.append('email', $('#email').value.trim());
+      fd.append('role', role);
+      fd.append('date', $('#date').value);
+      fd.append('inductor', $('#inductor').value.trim());
+      fd.append('version', IND.version);
+      document.querySelectorAll('input[name=read]:checked').forEach(function(c){ fd.append('read', c.value); });
+      if (b[0]) fd.append('signature', b[0], 'signature.png');
+      if (b[1]) fd.append('inductorSignature', b[1], 'inductor-signature.png');
+      return fetch('/api/induction', { method: 'POST', body: fd }).then(function(r){ return r.json(); });
+    }).then(function(d){
+      if (!d || !d.ok) throw new Error((d && d.error) || 'That didn’t save. Try again.');
+      $('#form').hidden = true; $('#done').hidden = false;
+      $('#doneText').textContent = d.emailed
+        ? 'Your signed induction has been saved to your staff file, and a copy has been emailed to you.'
+        : 'Your signed induction has been saved to your staff file.';
+      window.scrollTo(0, 0);
+    }).catch(function(err){
+      btn.disabled = false; btn.textContent = 'Finish and save';
+      msg.textContent = err.message || 'That didn’t save. Try again.'; msg.hidden = false;
+    });
+  });
+})();
+</script>
+</body></html>
+<!-- EOF induction.html -->
