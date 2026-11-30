@@ -49,6 +49,7 @@ import cateringAdminHtml from './catering-admin.html';
    device (13 Nov 2026), because the free plan allows only ~10 ms of Worker CPU */
 import pdfLibJs from './vendor/pdf-lib.min.js.txt';
 import inductionHtml from './induction.html';
+import sdsHtml from './public/sds/index.html';
 import indContent from './induction-content.js';
 
 /* ----------------------------------------------------------------------------
@@ -5485,6 +5486,7 @@ export default {
     if (path.startsWith('/start/') || path.startsWith('/api/start/')) return obStartRoute(env, request, url, path);
     /* Staff safety induction (30 Nov 2026): public, anyone with the link. */
     if (path === '/induction' || path === '/api/induction') return indRoute(env, request, path);
+    if (path === '/sds' || path === '/sds/' || path === '/sds/index.html') return new Response(sdsHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     /* Kitchen close / reopen (29 Oct 2026): public through the QR code only. */
     if (path.startsWith('/k/') || path.startsWith('/api/k/') || path === '/ordering' || path.startsWith('/api/ordering')) return koRoute(env, request, path);
     /* Catering (6 Nov 2026): public inquiry form + each customer's own order link. */
