@@ -57,7 +57,7 @@ const core = [
     + '<li><b>Never let the acid descalers come into contact with the dishwasher detergent.</b> The detergent contains chlorine, and together they give off toxic chlorine gas. Only Tyler, Dan or Rebecca descale the dishwasher, following the descaling card above the machine.</li>'
     + '<li>Wear gloves and other protective gear where the label says to.</li>'
     + '<li>Safety Data Sheets (SDS) for all chemicals: scan the QR code on the chemical posters to open them on your phone. They explain first aid, spills and safe use.</li>'
-    + '<li>Store chemicals away from food, and keep acids on a separate shelf from the dishwasher detergent.</li>'
+    + '<li>Store chemicals away from food. Keep the acid descalers in their own tub at one end of the chemical shelf, and the chlorine products (dishwasher detergent and toilet cleaner) at the other end.</li>'
     + '</ul>' },
   { h: 'Burns and hot surfaces', video: '03-burns', html: '<p>Hot water, the coffee machine, the dishwasher and kitchen equipment can all cause burns. Use cloths or gloves, warn others when carrying hot items, and run burns under cool running water for 20 minutes, then report it.</p>' },
   { h: 'Alcohol and drugs', html: '<p>You must not come to work, or work, while affected by alcohol or drugs. If you take medication that may affect your ability to work safely, tell the person in charge.</p>' },
@@ -194,7 +194,7 @@ const IND = {
       { id: 'firstaid', t: 'The first aid kit (kitchen, opposite the tall fridge, under the bench), and who the first aiders are' },
       { id: 'slope', t: 'The slippery concrete slope at the back, on the way to the cool room and bins' },
       { id: 'coolroom', t: 'The cool room, and how to open the door from the inside' },
-      { id: 'chemicals', t: 'Where the chemicals are kept, the acid shelf, the chemical posters and the safety data sheets QR code' },
+      { id: 'chemicals', t: 'Where the chemicals are kept, the acid tub at one end of the shelf, the chemical posters and the safety data sheets QR code' },
       { id: 'ppe', t: 'Where the gloves (above the hand basin) and goggles (above the dishwasher) are kept' },
       { id: 'spills', t: 'Where the wet floor signs, dustpan and brush are kept' },
       { id: 'dishwasher', t: 'The dishwasher: sliding the tray out and unloading a few plates at a time' },
