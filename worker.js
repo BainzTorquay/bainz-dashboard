@@ -5344,6 +5344,10 @@ async function catAdminRoute(env, request, url, path) {
    hello@bainz.au. Words live in induction-content.js (one place). */
 const IND_RATE_PER_HOUR = 30;
 function indBootJson() { return JSON.stringify(indContent).replace(/</g, '\\u003c'); }
+function indWalkItems(role) {
+  const w = indContent.walkaround || {};
+  return (indContent.roles[role] || []).flatMap((id) => w[id] || []);
+}
 function indRecordHtml(r) {
   const p = (s) => obEsc(s);
   const parts = (indContent.roles[r.role] || []).map((id) => indContent.parts.find((x) => x.id === id)).filter(Boolean);
@@ -5360,7 +5364,7 @@ function indRecordHtml(r) {
     + '<tr><td><b>Works in</b></td><td>' + p(indContent.roleNames[r.role]) + '</td></tr>'
     + '<tr><td><b>Parts completed</b></td><td>' + p(parts.map((x) => x.title).join('; ')) + '</td></tr>'
     + '<tr><td><b>Induction date</b></td><td>' + p(r.dateText) + '</td></tr>'
-    + '<tr><td><b>Shown around by</b></td><td>' + p(r.inductor) + '</td></tr>'
+    + '<tr><td><b>Shown around by</b></td><td>' + p(r.inductor) + ' (' + indWalkItems(r.role).filter((it) => (r.shown || []).includes(it.id)).length + ' of ' + indWalkItems(r.role).length + ' walk-around items ticked)</td></tr>'
     + '<tr><td><b>Induction version</b></td><td>' + p(indContent.version) + '</td></tr>'
     + '<tr><td><b>Videos watched</b></td><td>' + (() => { const all = parts.flatMap((x) => x.sections.filter((y) => y.video).map((y) => y.video)); return all.filter((v) => (r.watched || []).includes(v)).length + ' of ' + all.length; })() + '</td></tr>'
     + '</table>'
@@ -5369,6 +5373,9 @@ function indRecordHtml(r) {
     + '<p><b>Staff member:</b> ' + p(indContent.staffDeclaration) + '</p>'
     + (r.sig ? '<p><img src="' + r.sig + '" width="260" alt="signature"></p>' : '')
     + '<p>' + p(r.name) + ' · ' + p(r.dateText) + '</p>'
+    + '<h3>Shown in person (walk-around)</h3><p>Ticked by ' + p(r.inductor) + ':</p><ul>'
+    + indWalkItems(r.role).map((it) => '<li>' + ((r.shown || []).includes(it.id) ? '✓ ' : '✗ NOT ticked: ') + p(it.t) + '</li>').join('')
+    + '</ul>'
     + '<p><b>Person showing them around:</b> ' + p(indContent.inductorDeclaration) + '</p>'
     + (r.isig ? '<p><img src="' + r.isig + '" width="260" alt="signature"></p>' : '')
     + '<p>' + p(r.inductor) + ' · ' + p(r.dateText) + '</p>'
@@ -5393,6 +5400,7 @@ async function indSubmit(env, request) {
   const date = g('date', 10), inductor = g('inductor', 60);
   const read = form.getAll('read').map(String);
   const watchedVids = form.getAll('watched').map(String).filter((v) => /^[0-9a-z-]{3,40}$/.test(v));
+  const shown = form.getAll('shown').map(String);
   if (!firstName || !lastName) return json({ ok: false, error: 'Add your first and last name.' }, 400);
   if (!obEmailOk(email)) return json({ ok: false, error: 'Add a valid email address.' }, 400);
   if (!indContent.roles[role]) return json({ ok: false, error: 'Choose where you work.' }, 400);
@@ -5400,6 +5408,8 @@ async function indSubmit(env, request) {
   if (!inductor) return json({ ok: false, error: 'Add the name of the person showing you around.' }, 400);
   const missing = indContent.roles[role].filter((id) => !read.includes(id));
   if (missing.length) return json({ ok: false, error: 'Tick that you have read every part.' }, 400);
+  const walkNeeded = indWalkItems(role);
+  if (walkNeeded.some((it) => !shown.includes(it.id))) return json({ ok: false, error: 'The person showing you around needs to tick everything they showed you.' }, 400);
   const sig = await indPngDataUrl(form.get('signature'));
   const isig = await indPngDataUrl(form.get('inductorSignature'));
   if (!sig || !isig) return json({ ok: false, error: 'Both signatures are needed.' }, 400);
@@ -5410,7 +5420,7 @@ async function indSubmit(env, request) {
   const name = (firstName + ' ' + lastName).replace(/\s+/g, ' ');
   const now = new Date();
   const dateText = new Date(date + 'T12:00:00Z').toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const rec = { name, email, role, date, dateText, inductor, sig, isig, watched: watchedVids, stamp: obMelStamp(now), ua: (request.headers.get('User-Agent') || '').slice(0, 160) };
+  const rec = { name, email, role, date, dateText, inductor, sig, isig, watched: watchedVids, shown, stamp: obMelStamp(now), ua: (request.headers.get('User-Agent') || '').slice(0, 160) };
   const fileName = name + ' - Safety Induction (' + date + ')';
   let folder, doc;
   try {

@@ -82,6 +82,7 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
 .done h1{font-family:var(--heading);font-weight:400;text-transform:uppercase;font-size:40px;margin:0 0 10px}
 .done .seal{font-weight:800;width:64px;height:64px;border-radius:50%;background:var(--brand);color:var(--brand-ink);display:grid;place-items:center;margin:0 auto 18px;font-size:28px}
 .foot{margin-top:36px;font-size:12px;color:var(--muted);text-align:center}
+.walk{display:grid;gap:6px}.walk .l{margin:0}.walk-sub{margin:0 0 4px;font-size:14px;color:var(--muted,#8C4A44)}.walk .group-msg{display:none}.walk.bad .group-msg{display:block}.walk #walk{display:grid;gap:8px}
 </style>
 </head><body>
 <div class="wrap">
@@ -134,6 +135,12 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
 
         <h2 class="group" style="margin-top:18px">Person showing you around</h2>
         <div class="f" id="fInd"><label class="l" for="inductor">Their name</label><input type="text" id="inductor" maxlength="60" placeholder="For example Tyler Shaw"><span class="msg">Add the name of the person showing you around</span></div>
+        <div class="walk" id="walkGroup">
+          <p class="l">Show them in person</p>
+          <p class="walk-sub">The person showing them around ticks each one once they have pointed it out.</p>
+          <div class="choices" id="walk"></div>
+          <p class="group-msg">Tick everything you have shown them</p>
+        </div>
         <div class="choices" id="iDeclGroup">
           <label class="choice"><input type="checkbox" id="iDecl"><span><b>Person showing them around</b><small id="iDeclText"></small></span></label>
           <p class="group-msg">Tick to confirm</p>
@@ -229,6 +236,12 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
       out += '<div class="choices readtick" data-tick="' + p.id + '" data-nv="' + nv + '"><label class="choice"><input type="checkbox" name="read" value="' + p.id + '"><span><b>I have read and understood ' + esc(p.title.replace(/:.*/, '')) + '</b></span></label><p class="lockmsg" hidden>Watch the videos in this part to unlock this tick.</p><p class="group-msg">Tick to confirm you have read this part</p></div></section>';
     });
     $('#parts').innerHTML = out;
+    var kept = {}; document.querySelectorAll('input[name=shown]:checked').forEach(function(c){ kept[c.value] = 1; });
+    var w = '';
+    ids.forEach(function(id){ (IND.walkaround[id] || []).forEach(function(it){
+      w += '<label class="choice"><input type="checkbox" name="shown" value="' + esc(it.id) + '"' + (kept[it.id] ? ' checked' : '') + '><span><b>' + esc(it.t) + '</b></span></label>';
+    }); });
+    $('#walk').innerHTML = w;
     wireVideos(); lockTicks();
     $('#signBlock').hidden = !ids.length;
     if (ids.length) requestAnimationFrame(function(){ pads.forEach(function(p){ p.size(); }); });
@@ -241,7 +254,8 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
     });
   });
   document.addEventListener('change', function(e){
-    var t = e.target.closest('.choices'); if (t && e.target.checked) t.classList.remove('bad');
+    var t = e.target.closest('.choices'); if (t && e.target.checked && t.id !== 'walk') t.classList.remove('bad');
+    if (e.target.name === 'shown' && !document.querySelector('input[name=shown]:not(:checked)')) $('#walkGroup').classList.remove('bad');
   });
 
   /* signature pads */
@@ -279,6 +293,7 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
       if (!$('#decl').checked) bad($('#declGroup'));
       if (!sig.signed) bad($('#sigBox'));
       if (!$('#inductor').value.trim()) bad($('#fInd'));
+      if (document.querySelector('input[name=shown]:not(:checked)')) bad($('#walkGroup'));
       if (!$('#iDecl').checked) bad($('#iDeclGroup'));
       if (!isig.signed) bad($('#isigBox'));
     }
@@ -301,6 +316,7 @@ canvas.sig{width:100%;height:160px;background:var(--field);border:1.5px solid va
       fd.append('inductor', $('#inductor').value.trim());
       fd.append('version', IND.version);
       document.querySelectorAll('input[name=read]:checked').forEach(function(c){ fd.append('read', c.value); });
+      document.querySelectorAll('input[name=shown]:checked').forEach(function(c){ fd.append('shown', c.value); });
       Object.keys(watched).forEach(function(k){ fd.append('watched', k); });
       if (b[0]) fd.append('signature', b[0], 'signature.png');
       if (b[1]) fd.append('inductorSignature', b[1], 'inductor-signature.png');

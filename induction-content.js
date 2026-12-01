@@ -6,7 +6,7 @@
    Each section is { h: heading, video?: clip name in public/induction-videos, html: body } - simple HTML only (p, ul, li, b).
    Staff must watch every video in a part before they can tick that part. */
 
-const VERSION = '30 November 2026 (with videos)';
+const VERSION = '1 December 2026 (walk-around checklist)';
 
 const core = [
   { h: 'Your safety responsibilities', html: '<p>Under Victorian workplace health and safety law, Bainz Café must provide a safe workplace, and you must take reasonable care of your own safety and the safety of others. You must follow safety instructions, use the equipment provided, and report hazards and incidents. If you are unsure how to do something safely, stop and ask.</p>' },
@@ -56,7 +56,7 @@ const core = [
     + '<li>Never mix chemicals or move them into unlabelled containers.</li>'
     + '<li><b>Never let the acid descalers come into contact with the dishwasher detergent.</b> The detergent contains chlorine, and together they give off toxic chlorine gas. Only Tyler, Dan or Rebecca descale the dishwasher, following the descaling card above the machine.</li>'
     + '<li>Wear gloves and other protective gear where the label says to.</li>'
-    + '<li>Safety Data Sheets (SDS) for all chemicals are kept in Connecteam, under Files. They explain first aid, spills and safe use.</li>'
+    + '<li>Safety Data Sheets (SDS) for all chemicals: scan the QR code on the chemical posters to open them on your phone. They explain first aid, spills and safe use.</li>'
     + '<li>Store chemicals away from food, and keep acids on a separate shelf from the dishwasher detergent.</li>'
     + '</ul>' },
   { h: 'Burns and hot surfaces', video: '03-burns', html: '<p>Hot water, the coffee machine, the dishwasher and kitchen equipment can all cause burns. Use cloths or gloves, warn others when carrying hot items, and run burns under cool running water for 20 minutes, then report it.</p>' },
@@ -182,7 +182,37 @@ const IND = {
   roles: { foh: ['core', 'foh'], kitchen: ['core', 'kitchen'], both: ['core', 'foh', 'kitchen'] },
   roleNames: { foh: 'Front of house', kitchen: 'Kitchen (back of house)', both: 'Both front of house and kitchen' },
   staffDeclaration: 'I have read and understood the parts of the Bainz safety induction shown above, I have had the chance to ask questions, and I agree to follow it. I have been shown around the venue, including the exits, assembly point, fire extinguishers, fire blanket, first aid kit and chemical storage, and I know who the first aiders are.',
-  inductorDeclaration: 'I showed this staff member around the venue and went through these parts of the induction with them.'
+  inductorDeclaration: 'I showed this staff member everything ticked in the walk-around list in person, and went through these parts of the induction with them.',
+  /* Walk-around: things the person showing them around must point out IN PERSON.
+     Shown in the sign-off; every item for their role must be ticked. ids must never be reused for a different item. */
+  walkaround: {
+    core: [
+      { id: 'exits', t: 'The two exits and the way out: the front door and the back garage door' },
+      { id: 'assembly', t: 'Walked out to the assembly point: the footpath in front of the venue, by the painted Bainz sign' },
+      { id: 'extinguishers', t: 'All three fire extinguishers: front door, back garage door, and in the kitchen to the left of the stove' },
+      { id: 'blanket', t: 'The fire blanket on the kitchen wall above the hand basin, and how to pull both tabs down' },
+      { id: 'firstaid', t: 'The first aid kit (kitchen, opposite the tall fridge, under the bench), and who the first aiders are' },
+      { id: 'slope', t: 'The slippery concrete slope at the back, on the way to the cool room and bins' },
+      { id: 'coolroom', t: 'The cool room, and how to open the door from the inside' },
+      { id: 'chemicals', t: 'Where the chemicals are kept, the acid shelf, the chemical posters and the safety data sheets QR code' },
+      { id: 'ppe', t: 'Where the gloves (above the hand basin) and goggles (above the dishwasher) are kept' },
+      { id: 'spills', t: 'Where the wet floor signs, dustpan and brush are kept' },
+      { id: 'dishwasher', t: 'The dishwasher: sliding the tray out and unloading a few plates at a time' },
+      { id: 'report', t: 'How to report an incident, injury or hazard in Connecteam, on their own phone' }
+    ],
+    foh: [
+      { id: 'coffee', t: 'The coffee machine: hot group heads, steam wand and hot water tap' },
+      { id: 'grinder', t: 'Grinders: switch off and pull the plug out before cleaning' },
+      { id: 'floor', t: 'Carrying hot drinks and plates, the walkways between tables and the outdoor area' },
+      { id: 'breakage', t: 'What to do with broken glass and crockery' }
+    ],
+    kitchen: [
+      { id: 'stove', t: 'The stove, ovens and hot surfaces, and where the dry oven cloths are kept' },
+      { id: 'gas', t: 'How to turn off the stove and other gas and electrical equipment' },
+      { id: 'knives', t: 'Where knives are kept, and safe cutting with guards on equipment' },
+      { id: 'food', t: 'Fridges, food storage and labelling, and how allergen orders are handled' }
+    ]
+  }
 };
 
 export default IND;
