@@ -22,6 +22,7 @@ const files = {
   'catering.html': '<!-- EOF catering.html -->',
   'catering-admin.html': '<!-- EOF catering-admin.html -->',
   'induction.html': '<!-- EOF induction.html -->',
+  'foodcert.html': '<!-- EOF foodcert.html -->',
   'wrangler.toml': '# EOF wrangler.toml'
 };
 for (const [f, marker] of Object.entries(files)) {

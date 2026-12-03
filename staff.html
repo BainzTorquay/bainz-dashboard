@@ -134,6 +134,23 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <div class="list" id="indList"></div>
   </section>
 
+  <section class="card" id="fcCard">
+    <h2>Food safety certificate (DoFoodSafely)</h2>
+    <p class="muted" style="margin:0">Enter their email and they get a link to the free DoFoodSafely course and a page to upload their certificate. They add their first name, surname, email and the certificate, and it goes straight into their folder in Bainz Staff Records. No emailing certificates.</p>
+    <form class="form" id="fcForm">
+      <input type="text" id="fcFn" placeholder="First name" maxlength="40" autocomplete="off" aria-label="First name">
+      <input type="email" id="fcEm" placeholder="Their email" maxlength="120" autocomplete="off" aria-label="Their email">
+      <div class="actions full"><span></span><button class="btn" type="submit" id="fcGo">Email the invite</button></div>
+      <div class="err full" id="fcErr" hidden></div>
+    </form>
+    <div class="newlink" id="fcOut" hidden><div id="fcOutMsg" class="muted"></div><code id="fcUrl"></code></div>
+    <p class="muted" style="margin:0">Or share one link with everyone (they fill in their own details): <code id="fcAll"></code> <button class="btn ghost small" type="button" id="fcCopy">Copy</button> <span class="muted" id="fcCopied"></span></p>
+    <h2 style="margin-top:6px">Waiting for</h2>
+    <div class="list" id="fcOpen"></div>
+    <h2 style="margin-top:6px">Received</h2>
+    <div class="list" id="fcDone"></div>
+  </section>
+
   <section class="card" id="teamCard">
     <h2>Current staff: update their records</h2>
     <p class="muted" style="margin:0">Your active employees from Xero. Tick who to send the records form to. Their details come filled in from Xero; for tax, super and bank they tick No change needed or update them, and any changes go straight to Xero.</p>
@@ -215,6 +232,39 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       }).join('') : '<p class="empty">Nothing yet.</p>';
     });
   }
+
+  /* Food safety certificate (3 Dec 2026) */
+  function fcLoad(){
+    fetch('/api/staff/foodcert').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      if(!d) return;
+      $('#fcOpen').innerHTML = d.open.length ? d.open.map(function(l){
+        return '<div class="item"><div class="row"><div><b>'+esc(l.firstName||l.email)+'</b><div class="muted">'+esc(l.email)+' · sent '+when(l.created)+'</div></div><button class="btn ghost small" data-fccancel="'+esc(l.code)+'">Cancel</button></div></div>';
+      }).join('') : '<p class="empty">Nobody waiting.</p>';
+      $('#fcDone').innerHTML = d.done.length ? d.done.map(function(x){
+        var open = x.fileUrl ? '<a class="btn ghost small" href="'+esc(x.fileUrl)+'" target="_blank" rel="noopener">Open certificate</a>' : '<span class="pill ok">Saved</span>';
+        return '<div class="item"><div class="row"><div><b>'+esc(x.name)+'</b><div class="muted">Uploaded '+when(x.at)+'</div></div>'+open+'</div></div>';
+      }).join('') : '<p class="empty">None uploaded yet.</p>';
+    });
+  }
+  $('#fcAll').textContent = location.origin + '/foodcert';
+  $('#fcCopy').addEventListener('click', function(){ if (navigator.clipboard) navigator.clipboard.writeText($('#fcAll').textContent).then(function(){ $('#fcCopied').textContent = 'Copied'; }); });
+  $('#fcForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    var em = $('#fcEm').value.trim(), fn = $('#fcFn').value.trim(), err = $('#fcErr'); err.hidden = true;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { err.textContent = 'Add their email address.'; err.hidden = false; return; }
+    $('#fcGo').disabled = true;
+    post('/api/staff/foodcert',{firstName:fn, email:em}).then(function(d){
+      $('#fcGo').disabled = false;
+      if (!d.ok) { err.textContent = d.error || 'That didn’t work. Try again.'; err.hidden = false; return; }
+      $('#fcOutMsg').innerHTML = d.emailed ? '<span class="ok">Sent to ' + esc(em) + '.</span> Their personal link is below if you also want to text it.' : '<span class="err">The email didn’t send (' + esc(d.emailError) + ').</span> Copy the link and send it yourself.';
+      $('#fcUrl').textContent = d.url; $('#fcOut').hidden = false; $('#fcFn').value=''; $('#fcEm').value=''; fcLoad();
+    }).catch(function(){ $('#fcGo').disabled = false; err.textContent = 'That didn’t work. Try again.'; err.hidden = false; });
+  });
+  $('#fcOpen').addEventListener('click', function(e){
+    var c = e.target.getAttribute('data-fccancel'); if (!c) return;
+    post('/api/staff/foodcert/cancel',{code:c}).then(fcLoad);
+  });
+  fcLoad();
 
   $('#indUrl').textContent = location.origin + '/induction';
   $('#indCopy').addEventListener('click', function(){

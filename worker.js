@@ -51,6 +51,7 @@ import pdfLibJs from './vendor/pdf-lib.min.js.txt';
 import inductionHtml from './induction.html';
 import sdsHtml from './public/sds/index.html';
 import indContent from './induction-content.js';
+import foodcertHtml from './foodcert.html';
 
 /* ----------------------------------------------------------------------------
    Provider adapters - THE PART YOU BUILD.
@@ -4958,6 +4959,21 @@ async function obStaffRoute(env, request, url, path, manager) {
     try { return json(await obMakeContract(env, request, url.origin)); }
     catch (e) { return json({ ok: false, error: (e && e.message) || 'failed' }, 502); }
   }
+  /* Food safety certificate invites (3 Dec 2026): owner and manager */
+  if (path === '/api/staff/foodcert' && request.method === 'GET') {
+    const st = await fcStatus(env);
+    if (manager) st.done = st.done.map((x) => ({ name: x.name, at: x.at }));
+    return json(st);
+  }
+  if (path === '/api/staff/foodcert' && request.method === 'POST') {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    return json(await fcMakeInvite(env, url.origin, b));
+  }
+  if (path === '/api/staff/foodcert/cancel' && request.method === 'POST') {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    if (b.code) await env.TOKENS.delete('fc:' + String(b.code).replace(/[^A-Za-z0-9_-]/g, ''));
+    return json({ ok: true });
+  }
   if (path === '/api/staff/link' && request.method === 'POST') {
     let b = {}; try { b = await request.json(); } catch (e) {}
     return json(await obMakeLink(env, url.origin, b));
@@ -5466,6 +5482,133 @@ async function indRoute(env, request, path) {
   return json({ error: 'not found' }, 404);
 }
 
+/* ================= Food safety certificate (3 Dec 2026) =================
+   OWNER REQUEST 3 Dec 2026: invite staff by email to do the free DoFoodSafely
+   course (Victorian Department of Health), then upload the certificate on a
+   page instead of emailing it. They enter first name, surname, email and the
+   file; it is saved in their "First Last" folder in Bainz Staff Records (same
+   folder as the induction). Personal links /foodcert/<code> (60 days, prefilled,
+   closed once uploaded) plus a general /foodcert link for anyone. Notice to
+   hello@bainz.au with the Drive link; short thank-you email to the staff member. */
+const FC_COURSE = 'https://dofoodsafely.health.vic.gov.au';
+const FC_DAYS = 60;
+const FC_MAX = 10 * 1024 * 1024;
+const FC_RATE_PER_HOUR = 30;
+const FC_TYPES = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp' };
+async function fcSendInvite(env, to, firstName, link) {
+  const hi = firstName ? 'Hi ' + obEsc(firstName) + ',' : 'Hi,';
+  return obSendMail(env, to, 'Bainz: your food safety certificate',
+    '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+    + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
+    + '<p>' + hi + '</p>'
+    + '<p>Everyone who works with food at Bainz needs a food handler certificate. Please do the free DoFoodSafely course from the Victorian Department of Health. It’s online, takes about an hour or two, and you get a certificate at the end.</p>'
+    + '<p><b>1. Do the course</b><br>Go to <a href="' + FC_COURSE + '" style="color:#6B1A1A">dofoodsafely.health.vic.gov.au</a>, go through the topics, then do the assessment. When you pass, download or save your certificate (a PDF or a screenshot is fine).</p>'
+    + '<p><b>2. Upload your certificate here</b><br>Please don’t email it to us. Use your link below so it goes straight into your staff file.</p>'
+    + '<p style="margin:24px 0"><a href="' + link + '" style="background:#6B1A1A;color:#FDF7EE;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Upload my certificate</a></p>'
+    + '<p style="font-size:13px">Or copy this link: ' + link + '<br>The link is just for you and works for ' + FC_DAYS + ' days.</p>'
+    + '<p>Thanks!<br>Linda<br>Bainz · 4 Baines Crescent, Torquay</p></div>');
+}
+async function fcMakeInvite(env, origin, b) {
+  const email = String(b.email || '').trim().slice(0, 120);
+  const firstName = String(b.firstName || '').trim().slice(0, 40);
+  if (!obEmailOk(email)) return { ok: false, error: 'Add their email address.' };
+  const code = obCode();
+  const rec = { firstName, email, created: new Date().toISOString(), status: 'open' };
+  await env.TOKENS.put('fc:' + code, JSON.stringify(rec), { expirationTtl: FC_DAYS * 86400 });
+  const list = ((await env.TOKENS.get('fc:links', 'json')) || []).filter((l) => Date.now() - Date.parse(l.created) < FC_DAYS * 86400000);
+  list.unshift({ code, created: rec.created });
+  await env.TOKENS.put('fc:links', JSON.stringify(list.slice(0, 80)));
+  const link = origin + '/foodcert/' + code;
+  let emailed = false, emailError = '';
+  try { await fcSendInvite(env, email, firstName, link); emailed = true; }
+  catch (e) { emailError = (e && e.message) || 'failed'; }
+  return { ok: true, url: link, emailed, emailError };
+}
+async function fcStatus(env) {
+  const open = [];
+  for (const l of ((await env.TOKENS.get('fc:links', 'json')) || [])) {
+    const v = await env.TOKENS.get('fc:' + l.code, 'json');
+    if (v && v.status !== 'done') open.push({ code: l.code, firstName: v.firstName, email: v.email, created: v.created });
+  }
+  return { open, done: ((await env.TOKENS.get('fc:index', 'json')) || []).slice(0, 40) };
+}
+async function fcSubmit(env, request, code) {
+  const hourKey = 'fc:rate:' + new Date().toISOString().slice(0, 13);
+  const used = Number(await env.TOKENS.get(hourKey)) || 0;
+  if (used >= FC_RATE_PER_HOUR) return json({ ok: false, error: 'Too many uploads this hour. Try again a bit later.' }, 429);
+  await env.TOKENS.put(hourKey, String(used + 1), { expirationTtl: 7200 });
+
+  let invite = null;
+  if (code) {
+    invite = await env.TOKENS.get('fc:' + code, 'json');
+    if (!invite) return json({ ok: false, error: 'This link has expired. Ask Linda or Tyler for a new one.' }, 410);
+    if (invite.status === 'done') return json({ ok: false, error: 'A certificate has already been uploaded with this link.' }, 409);
+  }
+  let form; try { form = await request.formData(); } catch (e) { return json({ ok: false, error: 'That didn’t arrive in one piece. Try again.' }, 400); }
+  const g = (k, max) => String(form.get(k) || '').trim().replace(/\s+/g, ' ').slice(0, max);
+  const firstName = g('firstName', 40), lastName = g('lastName', 40), email = g('email', 120);
+  const file = form.get('certificate');
+  if (!firstName || !lastName) return json({ ok: false, error: 'Add your first name and surname.' }, 400);
+  if (!obEmailOk(email)) return json({ ok: false, error: 'Add a valid email address.' }, 400);
+  if (!file || typeof file !== 'object' || !file.size) return json({ ok: false, error: 'Add your certificate.' }, 400);
+  if (file.size > FC_MAX) return json({ ok: false, error: 'That file is too big (10 MB max). Try a screenshot instead.' }, 400);
+  const ext = FC_TYPES[String(file.type || '').toLowerCase()];
+  if (!ext) return json({ ok: false, error: 'Upload a PDF or a photo (JPG or PNG).' }, 400);
+
+  const g2 = await getTokens(env, 'drive');
+  if (!g2 || !g2.refresh_token) return json({ ok: false, error: 'Your certificate can’t be saved right now. Please tell Linda.' }, 503);
+
+  const name = firstName + ' ' + lastName;
+  const now = new Date();
+  const fileName = name + ' - DoFoodSafely Certificate (' + obMelDate(now) + ').' + ext;
+  let folder, fileId;
+  try {
+    folder = await obPersonFolder(env, name);
+    fileId = await obPutFile(env, folder.id, fileName, file);
+  } catch (e) {
+    try { await obSendMail(env, OB_NOTIFY, 'Bainz: a food safety certificate did not save', '<p>' + obEsc(name) + ' (' + obEsc(email) + ') tried to upload their DoFoodSafely certificate, but it could not be saved to Google Drive: ' + obEsc((e && e.message) || 'failed') + '.</p><p>Ask them to try again once Drive is working (check New staff → Connections).</p>'); } catch (e2) {}
+    return json({ ok: false, error: 'It didn’t save to your staff file. Please try again, or tell Linda.' }, 502);
+  }
+  const fileUrl = 'https://drive.google.com/file/d/' + fileId + '/view';
+  if (invite) { invite.status = 'done'; invite.doneAt = now.toISOString(); await env.TOKENS.put('fc:' + code, JSON.stringify(invite), { expirationTtl: 30 * 86400 }); }
+
+  try {
+    await obSendMail(env, email, 'Bainz: we got your food safety certificate',
+      '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+      + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p><p>Hi ' + obEsc(firstName) + ',</p>'
+      + '<p>Thanks! Your DoFoodSafely certificate is saved in your staff file. Keep your own copy too, it’s yours to take to any job.</p>'
+      + '<p>Linda<br>Bainz · 4 Baines Crescent, Torquay</p></div>');
+  } catch (e) {}
+  try {
+    await obSendMail(env, OB_NOTIFY, 'Bainz: food safety certificate uploaded – ' + name,
+      '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5">'
+      + '<p><b>' + obEsc(name) + '</b> uploaded their DoFoodSafely certificate.</p>'
+      + '<p>Email: ' + obEsc(email) + (invite && invite.email && invite.email.toLowerCase() !== email.toLowerCase() ? ' (invite was sent to ' + obEsc(invite.email) + ')' : '') + '</p>'
+      + '<p><a href="' + obEsc(fileUrl) + '">Open the certificate</a> · <a href="' + obEsc(folder.webViewLink || '') + '">Open their folder</a></p></div>');
+  } catch (e) {}
+
+  const idx = (await env.TOKENS.get('fc:index', 'json')) || [];
+  idx.unshift({ id: obCode().slice(0, 12), name, email, at: now.toISOString(), fileUrl, folderUrl: folder.webViewLink || '', invited: !!invite });
+  await env.TOKENS.put('fc:index', JSON.stringify(idx.slice(0, 300)));
+  return json({ ok: true });
+}
+async function fcRoute(env, request, path) {
+  const m = /^\/(api\/)?foodcert(?:\/([A-Za-z0-9_-]{16,40}))?$/.exec(path);
+  if (!m) return json({ error: 'not found' }, 404);
+  const code = m[2] || '';
+  if (m[1]) {
+    if (request.method !== 'POST') return json({ error: 'not found' }, 404);
+    try { return await fcSubmit(env, request, code); }
+    catch (e) { return json({ ok: false, error: 'That didn’t save. Try again, or tell Linda.' }, 500); }
+  }
+  let boot = { state: 'open', firstName: '', email: '', course: FC_COURSE };
+  if (code) {
+    const v = await env.TOKENS.get('fc:' + code, 'json');
+    boot = !v ? { state: 'expired' } : v.status === 'done' ? { state: 'done' } : { state: 'open', firstName: v.firstName || '', email: v.email || '', course: FC_COURSE };
+  }
+  return htmlResponse(foodcertHtml.replace('/*__BOOT__*/null', JSON.stringify(boot).replace(/</g, '\\u003c')));
+}
+
 /* ---------------- Router ---------------- */
 
 function json(obj, status) {
@@ -5496,6 +5639,8 @@ export default {
     if (path.startsWith('/start/') || path.startsWith('/api/start/')) return obStartRoute(env, request, url, path);
     /* Staff safety induction (30 Nov 2026): public, anyone with the link. */
     if (path === '/induction' || path === '/api/induction') return indRoute(env, request, path);
+    /* Food safety certificate upload (3 Dec 2026): personal links + general link. */
+    if (path === '/foodcert' || path.startsWith('/foodcert/') || path === '/api/foodcert' || path.startsWith('/api/foodcert/')) return fcRoute(env, request, path);
     if (path === '/sds' || path === '/sds/' || path === '/sds/index.html') return new Response(sdsHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     /* Kitchen close / reopen (29 Oct 2026): public through the QR code only. */
     if (path.startsWith('/k/') || path.startsWith('/api/k/') || path === '/ordering' || path.startsWith('/api/ordering')) return koRoute(env, request, path);
