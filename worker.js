@@ -52,6 +52,7 @@ import inductionHtml from './induction.html';
 import sdsHtml from './public/sds/index.html';
 import indContent from './induction-content.js';
 import foodcertHtml from './foodcert.html';
+import giHtml from './gi.html';
 
 /* ----------------------------------------------------------------------------
    Provider adapters - THE PART YOU BUILD.
@@ -4985,6 +4986,17 @@ async function obStaffRoute(env, request, url, path, manager) {
       return json({ people });
     } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
   }
+  /* Group interview invites (3 Dec 2026): owner and manager */
+  if (path === '/api/staff/gi' && request.method === 'GET') return json(await giStatus(env));
+  if (path.startsWith('/api/staff/gi/') && request.method === 'POST') {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    const act = path.slice('/api/staff/gi/'.length);
+    if (act === 'add') return json(await giAdd(env, b));
+    if (act === 'invite') return json(await giInvite(env, url.origin, b));
+    if (act === 'remove') return json(await giRemove(env, b));
+    if (act === 'event') return json(await giSetEvent(env, b));
+    return json({ error: 'not found' }, 404);
+  }
   if (path === '/api/staff/foodcert/cancel' && request.method === 'POST') {
     let b = {}; try { b = await request.json(); } catch (e) {}
     if (b.code) { const c = String(b.code).replace(/[^A-Za-z0-9_-]/g, ''); await env.TOKENS.delete('fc:' + c); await fcPendingDrop(env, c); }
@@ -5693,6 +5705,139 @@ async function fcRoute(env, request, path) {
   return htmlResponse(foodcertHtml.replace('/*__BOOT__*/null', JSON.stringify(boot).replace(/</g, '\\u003c')));
 }
 
+/* ================= Group interview invites (3 Dec 2026) =================
+   OWNER REQUEST 3 Dec 2026: like the food safety invites. Paste the job
+   applicants once (name + email), tick who to invite, and the dashboard emails
+   each one their own link with Yes / No buttons. The New staff page shows who
+   is coming, who isn't and who hasn't replied. Each answer also emails a short
+   notice with the running count to hello@bainz.au.
+   KV: gi:event {when, where}; gi:people [{id, name, email, code, added}] (only
+   changed from the owner's page); per person gi:s:<code> {sentAt} and
+   gi:a:<code> {answer, note, at}, so replies arriving together never overwrite
+   each other. The email buttons only OPEN the page (mail scanners follow
+   links); the answer is saved when they tap a button on the page. */
+const GI_DEFAULT_EVENT = { when: 'Saturday 5 December at 4pm', where: 'Bainz, 4 Baines Crescent, Torquay' };
+const GI_DAYS = 45;
+const GI_RATE_PER_HOUR = 120;
+async function giEvent(env) { return Object.assign({}, GI_DEFAULT_EVENT, (await env.TOKENS.get('gi:event', 'json')) || {}); }
+async function giPeople(env) { return (await env.TOKENS.get('gi:people', 'json')) || []; }
+function giFirst(name) { const f = String(name || '').trim().split(/\s+/)[0] || ''; return f.charAt(0).toUpperCase() + f.slice(1); }
+function giTitle(name) { return String(name || '').trim().replace(/\s+/g, ' ').split(' ').map((w) => w ? w.charAt(0).toUpperCase() + w.slice(1) : w).join(' '); }
+async function giStatus(env) {
+  const people = await giPeople(env);
+  const out = [];
+  for (const p of people) {
+    const s = await env.TOKENS.get('gi:s:' + p.code, 'json');
+    const a = await env.TOKENS.get('gi:a:' + p.code, 'json');
+    out.push({ id: p.id, name: p.name, email: p.email, added: p.added, sentAt: (s && s.sentAt) || '', answer: (a && a.answer) || '', answeredAt: (a && a.at) || '', note: (a && a.note) || '' });
+  }
+  const c = { yes: 0, no: 0, waiting: 0, notSent: 0 };
+  out.forEach((p) => { if (p.answer === 'yes') c.yes++; else if (p.answer === 'no') c.no++; else if (p.sentAt) c.waiting++; else c.notSent++; });
+  return { event: await giEvent(env), people: out, counts: c };
+}
+async function giAdd(env, b) {
+  const list = Array.isArray(b.people) ? b.people : [];
+  const people = await giPeople(env);
+  const have = {}; people.forEach((p) => { have[p.email] = 1; });
+  let added = 0; const skipped = [];
+  for (const x of list.slice(0, 200)) {
+    const email = String(x.email || '').trim().toLowerCase().slice(0, 120);
+    const name = giTitle(String(x.name || '').replace(/[<>"]/g, '').slice(0, 80));
+    if (!obEmailOk(email)) continue;
+    if (have[email]) { skipped.push(email); continue; }
+    have[email] = 1;
+    people.push({ id: obCode().slice(0, 12), name, email, code: obCode(), added: new Date().toISOString() });
+    added++;
+  }
+  if (people.length > 300) return { ok: false, error: 'That’s more than 300 people. Remove some first.' };
+  await env.TOKENS.put('gi:people', JSON.stringify(people));
+  return { ok: true, added, skipped };
+}
+async function giInvite(env, origin, b) {
+  const people = await giPeople(env);
+  const p = people.find((x) => x.id === String(b.id || ''));
+  if (!p) return { ok: false, error: 'Not on the list any more.' };
+  const ev = await giEvent(env);
+  const link = origin + '/gi/' + p.code;
+  const hi = p.name ? 'Hi ' + obEsc(giFirst(p.name)) + ',' : 'Hi,';
+  const btn = (a, label, solid) => '<a href="' + link + '?a=' + a + '" style="display:inline-block;margin:0 8px 10px 0;' + (solid ? 'background:#6B1A1A;color:#FDF7EE;' : 'background:#FDF7EE;color:#6B1A1A;') + 'border:2px solid #6B1A1A;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">' + label + '</a>';
+  try {
+    await obSendMail(env, p.email, 'Bainz group interview: can you come on ' + ev.when.replace(/ at .*$/, '') + '?',
+      '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+      + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
+      + '<p>' + hi + '</p>'
+      + '<p>Thanks for applying to work at Bainz! We’re holding a group interview and we’d love to see you there.</p>'
+      + '<p style="background:#F0DACB;border-radius:10px;padding:12px 16px"><b>' + obEsc(ev.when) + '</b><br>' + obEsc(ev.where) + '</p>'
+      + '<p>Please let us know if you can come, even if you said on your application that you couldn’t. Tap one of the buttons:</p>'
+      + '<p style="margin:20px 0 14px">' + btn('yes', 'Yes, I’ll be there', true) + btn('no', 'No, I can’t come', false) + '</p>'
+      + '<p style="font-size:13px">Or open this link: ' + link + '<br>You can change your answer later with the same link.</p>'
+      + '<p>Thanks!<br>Linda<br>Bainz · 4 Baines Crescent, Torquay</p></div>');
+  } catch (e) { return { ok: false, error: (e && e.message) || 'email failed' }; }
+  await env.TOKENS.put('gi:s:' + p.code, JSON.stringify({ sentAt: new Date().toISOString() }), { expirationTtl: GI_DAYS * 86400 });
+  return { ok: true };
+}
+async function giRemove(env, b) {
+  const people = await giPeople(env);
+  const ids = Array.isArray(b.ids) ? b.ids.map(String) : [String(b.id || '')];
+  const gone = people.filter((x) => ids.includes(x.id));
+  for (const p of gone) { await env.TOKENS.delete('gi:s:' + p.code); await env.TOKENS.delete('gi:a:' + p.code); }
+  await env.TOKENS.put('gi:people', JSON.stringify(people.filter((x) => !ids.includes(x.id))));
+  return { ok: true, removed: gone.length };
+}
+async function giSetEvent(env, b) {
+  const when = String(b.when || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const where = String(b.where || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (!when) return { ok: false, error: 'Add the day and time.' };
+  await env.TOKENS.put('gi:event', JSON.stringify({ when, where: where || GI_DEFAULT_EVENT.where }));
+  return { ok: true };
+}
+async function giAnswer(env, request, code) {
+  const hourKey = 'gi:rate:' + new Date().toISOString().slice(0, 13);
+  const used = Number(await env.TOKENS.get(hourKey)) || 0;
+  if (used >= GI_RATE_PER_HOUR) return json({ ok: false, error: 'Too many replies this hour. Try again a bit later.' }, 429);
+  await env.TOKENS.put(hourKey, String(used + 1), { expirationTtl: 7200 });
+  const people = await giPeople(env);
+  const p = people.find((x) => x.code === code);
+  if (!p) return json({ ok: false, error: 'This link doesn’t work any more. Email hello@bainz.au.' }, 410);
+  let b = {}; try { b = await request.json(); } catch (e) {}
+  const answer = b.answer === 'yes' ? 'yes' : b.answer === 'no' ? 'no' : '';
+  if (!answer) return json({ ok: false, error: 'Tap Yes or No.' }, 400);
+  const note = String(b.note || '').trim().replace(/\s+/g, ' ').slice(0, 300);
+  const prev = await env.TOKENS.get('gi:a:' + code, 'json');
+  await env.TOKENS.put('gi:a:' + code, JSON.stringify({ answer, note, at: new Date().toISOString() }), { expirationTtl: GI_DAYS * 86400 });
+  if (!prev || prev.answer !== answer || (prev.note || '') !== note) {
+    try {
+      const st = await giStatus(env);
+      const c = st.counts;
+      await obSendMail(env, OB_NOTIFY, 'Group interview: ' + (p.name || p.email) + (answer === 'yes' ? ' is coming' : ' can’t come') + (prev ? ' (changed)' : ''),
+        '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5">'
+        + '<p><b>' + obEsc(p.name || p.email) + '</b> ' + (answer === 'yes' ? 'is coming' : 'can’t come') + ' to the group interview (' + obEsc(st.event.when) + ').' + (prev && prev.answer !== answer ? ' They changed their answer.' : '') + '</p>'
+        + (note ? '<p>Their note: “' + obEsc(note) + '”</p>' : '')
+        + '<p>So far: <b>' + c.yes + ' coming</b> · ' + c.no + ' not coming · ' + c.waiting + ' no reply yet.</p>'
+        + '<p>The full list is on the New staff page of the dashboard.</p></div>');
+    } catch (e) { /* the answer is saved either way */ }
+  }
+  return json({ ok: true });
+}
+async function giRoute(env, request, path) {
+  const m = /^\/(api\/)?gi\/([A-Za-z0-9_-]{16,40})$/.exec(path);
+  if (!m) return json({ error: 'not found' }, 404);
+  const code = m[2];
+  if (m[1]) {
+    if (request.method !== 'POST') return json({ error: 'not found' }, 404);
+    try { return await giAnswer(env, request, code); }
+    catch (e) { return json({ ok: false, error: 'That didn’t send. Try again.' }, 500); }
+  }
+  const p = (await giPeople(env)).find((x) => x.code === code);
+  let boot = { state: 'expired' };
+  if (p) {
+    const ev = await giEvent(env);
+    const a = await env.TOKENS.get('gi:a:' + code, 'json');
+    boot = { state: 'open', firstName: giFirst(p.name), when: ev.when, where: ev.where, answer: (a && a.answer) || '', note: (a && a.note) || '' };
+  }
+  return htmlResponse(giHtml.replace('/*__BOOT__*/null', JSON.stringify(boot).replace(/</g, '\\u003c')));
+}
+
 /* ---------------- Router ---------------- */
 
 function json(obj, status) {
@@ -5725,6 +5870,8 @@ export default {
     if (path === '/induction' || path === '/api/induction') return indRoute(env, request, path);
     /* Food safety certificate upload (3 Dec 2026): personal links + general link. */
     if (path === '/foodcert' || path.startsWith('/foodcert/') || path === '/api/foodcert' || path.startsWith('/api/foodcert/')) return fcRoute(env, request, path);
+    /* Group interview replies (3 Dec 2026): personal links only. */
+    if (path.startsWith('/gi/') || path.startsWith('/api/gi/')) return giRoute(env, request, path);
     if (path === '/sds' || path === '/sds/' || path === '/sds/index.html') return new Response(sdsHtml, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     /* Kitchen close / reopen (29 Oct 2026): public through the QR code only. */
     if (path.startsWith('/k/') || path.startsWith('/api/k/') || path === '/ordering' || path.startsWith('/api/ordering')) return koRoute(env, request, path);

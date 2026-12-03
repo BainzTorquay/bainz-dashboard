@@ -155,6 +155,39 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <div class="list" id="fcDone"></div>
   </section>
 
+  <section class="card" id="giCard">
+    <h2>Group interview</h2>
+    <p class="muted" style="margin:0">Add the job applicants once, tick who to invite and tap Email the ticked. Each person gets their own email with Yes and No buttons, and their answer shows here. hello@bainz.au also gets a short email with the running count each time someone answers.</p>
+    <form class="form" id="giEv">
+      <input type="text" id="giWhen" maxlength="80" placeholder="Day and time" aria-label="Day and time">
+      <input type="text" id="giWhere" maxlength="120" placeholder="Where" aria-label="Where">
+      <div class="actions full"><span class="muted" id="giEvMsg">This is what the email says.</span><button class="btn ghost small" type="submit">Save</button></div>
+    </form>
+    <div class="row" id="giCounts"></div>
+    <div class="seg" id="giFilter" role="radiogroup" aria-label="Show" style="width:max-content;max-width:100%;overflow-x:auto">
+      <label><input type="radio" name="giF" value="all" checked>All</label>
+      <label><input type="radio" name="giF" value="yes">Coming</label>
+      <label><input type="radio" name="giF" value="no">Not coming</label>
+      <label><input type="radio" name="giF" value="waiting">No reply</label>
+      <label><input type="radio" name="giF" value="new">Not invited</label>
+    </div>
+    <div class="list" id="giList"><p class="empty">Loading…</p></div>
+    <div class="row" id="giActions" hidden>
+      <label class="muted"><input type="checkbox" id="giAll"> Tick everyone not invited yet</label>
+      <span><button class="btn ghost small" type="button" id="giRemove">Remove ticked</button> <button class="btn" type="button" id="giSend">Email the ticked</button></span>
+    </div>
+    <div class="newlink" id="giOut" hidden><div id="giOutMsg" class="muted"></div></div>
+    <details id="giAddBox">
+      <summary style="cursor:pointer;font-weight:700">Add applicants</summary>
+      <form class="form" id="giAddForm" style="margin-top:10px">
+        <label class="full muted" for="giText">One person per line: their name, then their email. For example <b>Mia Wilkins mia@gmail.com</b>. People already on the list are skipped.</label>
+        <textarea id="giText" class="full" rows="6" placeholder="Mia Wilkins mia@gmail.com&#10;Sam Jones, sam.jones@gmail.com" aria-label="Applicants, one per line"></textarea>
+        <div class="actions full"><span class="muted" id="giAddCount"></span><button class="btn small" type="submit" id="giAddGo">Add to the list</button></div>
+        <div class="err full" id="giAddErr" hidden></div>
+      </form>
+    </details>
+  </section>
+
   <section class="card" id="teamCard">
     <h2>Current staff: update their records</h2>
     <p class="muted" style="margin:0">Your active employees from Xero. Tick who to send the records form to. Their details come filled in from Xero; for tax, super and bank they tick No change needed or update them, and any changes go straight to Xero.</p>
@@ -335,6 +368,110 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     post('/api/staff/foodcert/cancel',{code:c}).then(fcLoad);
   });
   fcLoad();
+
+  /* Group interview (3 Dec 2026) */
+  var GI = { people: [] };
+  function giState(p){ return p.answer || (p.sentAt ? 'waiting' : 'new'); }
+  function giFilter(){ var c = document.querySelector('input[name=giF]:checked'); return c ? c.value : 'all'; }
+  function giDraw(){
+    var f = giFilter();
+    var rows = GI.people.filter(function(p){ return f === 'all' || giState(p) === f; });
+    var order = { yes: 0, waiting: 1, no: 2, 'new': 3 };
+    if (f === 'all') rows = rows.slice().sort(function(a, b){ return (order[giState(a)] - order[giState(b)]) || String(a.name).localeCompare(String(b.name)); });
+    $('#giList').innerHTML = rows.length ? rows.map(function(p){
+      var st = giState(p);
+      var pill = st === 'yes' ? '<span class="pill ok">Coming</span>' : st === 'no' ? '<span class="pill no">Not coming</span>' : st === 'waiting' ? '<span class="pill wait">No reply yet</span>' : '<span class="pill wait">Not invited</span>';
+      var sub = esc(p.email) + (p.sentAt ? ' · emailed ' + when(p.sentAt) : '') + (p.answeredAt ? ' · answered ' + when(p.answeredAt) : '');
+      return '<label class="trow"><input type="checkbox" data-gi="'+esc(p.id)+'"><span><b>'+esc(p.name || p.email)+'</b><span class="muted" style="display:block">'+sub+'</span>'+(p.note?'<span class="muted" style="display:block">“'+esc(p.note)+'”</span>':'')+'</span>'+pill+'</label>';
+    }).join('') : '<p class="empty">' + (GI.people.length ? 'Nobody here.' : 'No applicants yet. Tap Add applicants below.') + '</p>';
+    $('#giActions').hidden = !GI.people.length;
+    giTicked();
+  }
+  function giTicked(){
+    var n = document.querySelectorAll('[data-gi]:checked').length;
+    $('#giSend').textContent = n ? 'Email the ticked (' + n + ')' : 'Email the ticked';
+    $('#giRemove').textContent = 'Remove ticked'; $('#giRemove').__armed = false;
+  }
+  function giLoad(){
+    return fetch('/api/staff/gi').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      if (!d) return;
+      GI = d;
+      if (document.activeElement !== $('#giWhen')) $('#giWhen').value = d.event.when || '';
+      if (document.activeElement !== $('#giWhere')) $('#giWhere').value = d.event.where || '';
+      var c = d.counts;
+      $('#giCounts').innerHTML = '<span><span class="pill ok">' + c.yes + ' coming</span> <span class="pill no">' + c.no + ' not coming</span> <span class="pill wait">' + c.waiting + ' no reply</span>' + (c.notSent ? ' <span class="pill wait">' + c.notSent + ' not invited</span>' : '') + '</span><button class="btn ghost small" type="button" id="giRefresh">Refresh</button>';
+      giDraw();
+    });
+  }
+  $('#giCounts').addEventListener('click', function(e){ if (e.target.id === 'giRefresh') { e.target.textContent = 'Refreshing…'; giLoad(); } });
+  Array.prototype.forEach.call(document.querySelectorAll('input[name=giF]'), function(r){ r.addEventListener('change', giDraw); });
+  $('#giList').addEventListener('change', function(e){ if (e.target.hasAttribute('data-gi')) giTicked(); });
+  $('#giAll').addEventListener('change', function(){
+    var on = this.checked, byId = {};
+    GI.people.forEach(function(p){ byId[p.id] = p; });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-gi]'), function(c){ var p = byId[c.getAttribute('data-gi')]; if (p && !p.sentAt) c.checked = on; });
+    giTicked();
+  });
+  $('#giEv').addEventListener('submit', function(e){
+    e.preventDefault();
+    post('/api/staff/gi/event', { when: $('#giWhen').value, where: $('#giWhere').value }).then(function(d){
+      $('#giEvMsg').textContent = d.ok ? 'Saved. New emails will use this.' : (d.error || 'Didn’t save.');
+    }).catch(function(){ $('#giEvMsg').textContent = 'Didn’t save. Try again.'; });
+  });
+  function giParse(text){
+    var out = [], bad = [];
+    text.split(/\n+/).forEach(function(line){
+      line = line.trim(); if (!line) return;
+      var m = line.match(/[^\s<>,;]+@[^\s<>,;]+\.[^\s<>,;]+/);
+      if (!m) { bad.push(line); return; }
+      out.push({ email: m[0].toLowerCase(), name: line.replace(m[0], '').replace(/[<>,;:"()]/g, ' ').replace(/\s+/g, ' ').trim() });
+    });
+    return { list: out, bad: bad };
+  }
+  $('#giText').addEventListener('input', function(){ var n = giParse(this.value).list.length; $('#giAddCount').textContent = n ? n + (n === 1 ? ' person' : ' people') : ''; });
+  $('#giAddForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    var err = $('#giAddErr'); err.hidden = true;
+    var p = giParse($('#giText').value);
+    if (p.bad.length) { err.textContent = 'No email found on: ' + p.bad.join(' · '); err.hidden = false; return; }
+    if (!p.list.length) { err.textContent = 'Add at least one person.'; err.hidden = false; return; }
+    $('#giAddGo').disabled = true;
+    post('/api/staff/gi/add', { people: p.list }).then(function(d){
+      $('#giAddGo').disabled = false;
+      if (!d.ok) { err.textContent = d.error || 'Didn’t add.'; err.hidden = false; return; }
+      $('#giText').value = ''; $('#giAddCount').textContent = 'Added ' + d.added + (d.skipped.length ? ' · ' + d.skipped.length + ' already on the list' : '') + '.';
+      giLoad();
+    }).catch(function(){ $('#giAddGo').disabled = false; err.textContent = 'Didn’t add. Try again.'; err.hidden = false; });
+  });
+  $('#giRemove').addEventListener('click', function(){
+    var ids = Array.prototype.map.call(document.querySelectorAll('[data-gi]:checked'), function(c){ return c.getAttribute('data-gi'); });
+    if (!ids.length) return;
+    if (!this.__armed) { this.__armed = true; this.textContent = 'Tap again to remove ' + ids.length; return; }
+    post('/api/staff/gi/remove', { ids: ids }).then(giLoad);
+  });
+  $('#giSend').addEventListener('click', function(){
+    var byId = {}; GI.people.forEach(function(p){ byId[p.id] = p; });
+    var todo = Array.prototype.map.call(document.querySelectorAll('[data-gi]:checked'), function(c){ return byId[c.getAttribute('data-gi')]; }).filter(Boolean);
+    if (!todo.length) { $('#giOutMsg').textContent = 'Tick who to email first.'; $('#giOut').hidden = false; return; }
+    var btn = this; btn.disabled = true;
+    var sent = 0, failed = [], i = 0;
+    function next(){
+      if (i >= todo.length) {
+        btn.disabled = false; $('#giAll').checked = false;
+        $('#giOutMsg').innerHTML = (sent ? '<span class="ok">Emailed ' + sent + (sent === 1 ? ' person' : ' people') + '.</span>' : '') + (failed.length ? '<div class="err">Didn’t send: ' + failed.map(function(f){ return esc(f.name || f.email) + ' (' + esc(f.error) + ')'; }).join(', ') + '. They’re still ticked so you can try again.</div>' : '');
+        $('#giOut').hidden = false;
+        giLoad().then(function(){ failed.forEach(function(f){ var c = document.querySelector('[data-gi="' + f.id + '"]'); if (c) c.checked = true; }); giTicked(); });
+        return;
+      }
+      var p = todo[i++];
+      btn.textContent = 'Sending ' + i + ' of ' + todo.length + '…';
+      post('/api/staff/gi/invite', { id: p.id }).then(function(d){
+        if (d.ok) sent++; else failed.push({ id: p.id, name: p.name, email: p.email, error: d.error || 'failed' });
+      }).catch(function(){ failed.push({ id: p.id, name: p.name, email: p.email, error: 'no connection' }); }).then(next);
+    }
+    next();
+  });
+  giLoad();
 
   $('#indUrl').textContent = location.origin + '/induction';
   $('#indCopy').addEventListener('click', function(){
