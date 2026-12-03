@@ -760,6 +760,8 @@ select.date{font:inherit;font-size:14px;padding:6px 10px;border:1px solid var(--
     if (S.planEl && !S.planDirty) planZone = S.planEl;
     else { planZone = el('section', 'zone plan'); S.planEl = planZone; S.planDirty = false; planFresh = true; }
     root.appendChild(planZone);
+    /* ===== FORECAST vs ACTUAL (owner, 4 Dec 2026) ===== */
+    root.appendChild(fvaZone());
     /* ===== LOOK BACK zone ===== */
     var lookZone = el('section', 'zone look');
     lookZone.appendChild(el('div', 'ztag', 'Look back'));
@@ -923,6 +925,68 @@ select.date{font:inherit;font-size:14px;padding:6px 10px;border:1px solid var(--
     ownerPanel(root);
   }
 
+  /* Forecast vs actual sales, last 5 weeks + this week so far (owner, 4 Dec 2026) */
+  function loadFva(force) {
+    S.fvaLoading = true;
+    api('/api/roster/forecast-actual?weeks=5' + (force ? '&refresh=1' : ''))
+      .then(function (j) { S.fva = j; S.fvaErr = null; })
+      .catch(function (e) { S.fvaErr = e.message; })
+      .then(function () { S.fvaLoading = false; render(); });
+  }
+  function fvaZone() {
+    var z = el('section', 'zone look');
+    z.appendChild(el('div', 'ztag', 'Look back'));
+    z.appendChild(el('h2', '', 'Forecast vs actual sales'));
+    z.appendChild(el('p', 'note', 'Net sales without GST (Square “Net Sales”), against your forecast. Last 5 weeks plus this week up to yesterday. Tap a week to see each day.'));
+    if (S.fvaErr) { z.appendChild(el('div', 'banner', 'Couldn’t load the sales: ' + esc(S.fvaErr))); return z; }
+    if (!S.fva) { z.appendChild(el('p', 'loading', 'Loading sales…')); return z; }
+    var pctOf = function (a, f) { return f ? (a - f) / f * 100 : null; };
+    var diffTxt = function (a, f) {
+      if (a == null || f == null) return '—';
+      var d = a - f, p = pctOf(a, f);
+      var col = Math.abs(p) < 3 ? 'var(--muted)' : (d > 0 ? '#2E6B3A' : 'var(--mahogany)');
+      return '<span style="color:' + col + ';font-weight:600">' + (d >= 0 ? '+' : '−') + money(Math.abs(d)) + ' (' + (p >= 0 ? '+' : '−') + Math.abs(Math.round(p)) + '%)</span>';
+    };
+    var full = S.fva.weeks.filter(function (w) { return w.full && w.forecast != null && w.actual != null; });
+    if (full.length) {
+      var tf = full.reduce(function (t, w) { return t + w.forecast; }, 0), ta = full.reduce(function (t, w) { return t + w.actual; }, 0);
+      var cards = el('div', 'cards');
+      var card = function (k, v, n, hl) { var c = el('div', 'card' + (hl ? ' hl' : '')); c.appendChild(el('div', 'k', k)); c.appendChild(el('div', 'v', v)); if (n) c.appendChild(el('div', 'n', n)); cards.appendChild(c); };
+      card('Forecast', money(tf / full.length), 'a week, average of ' + full.length + (full.length === 1 ? ' week' : ' weeks'));
+      card('Actual', money(ta / full.length), 'a week', true);
+      var p = pctOf(ta, tf);
+      card(ta >= tf ? 'Above forecast' : 'Below forecast', (p >= 0 ? '+' : '−') + Math.abs(Math.round(p)) + '%', (ta >= tf ? '+' : '−') + money(Math.abs(ta - tf) / full.length) + ' a week');
+      var hit = full.filter(function (w) { return w.actual >= w.forecast; }).length;
+      card('Weeks on or above', hit + ' of ' + full.length, '');
+      z.appendChild(cards);
+    }
+    var mx = 0;
+    S.fva.weeks.forEach(function (w) { mx = Math.max(mx, w.forecast || 0, w.actual || 0); });
+    S.fva.weeks.slice().reverse().forEach(function (w) {
+      var det = el('details', 'day');
+      var lbl = w.full ? 'Mon ' + nice(w.week) + ' – Sun ' + nice(addDay(w.week, 6)) : 'This week so far (Mon–' + MON[w.days.length - 1] + ')';
+      var src = w.source === 'typed' ? ' · forecast typed on this page' : w.source === 'typed-part' ? ' · typed weekly forecast, share of the days so far' : w.source === 'file' ? '' : ' · no forecast';
+      var bar = function (v, cls) { return '<div class="track" style="height:10px;margin-top:4px"><div class="seg' + (cls ? ' ' + cls : '') + '" style="left:0;top:1px;bottom:1px;width:' + (mx && v ? Math.max(1, v / mx * 100) : 0) + '%"></div></div>'; };
+      det.innerHTML = '<summary style="display:block"><div class="tln"><span class="dname">' + lbl + '</span><span>' + diffTxt(w.actual, w.forecast) + '</span></div>'
+        + '<div class="dmeta">Forecast ' + (w.forecast != null ? money(w.forecast) : '—') + ' · actual ' + (w.actual != null ? money(w.actual) : '—') + src + '</div>'
+        + bar(w.forecast, 'kit') + bar(w.actual, '') + '</summary>';
+      var body = el('div', 'body');
+      var h = '<table><tr><th>Day</th><th>Forecast</th><th>Actual</th><th>Difference</th></tr>';
+      w.days.forEach(function (d) {
+        h += '<tr><td>' + MON[dowOf(d.date)] + ' ' + nice(d.date) + '</td><td>' + (d.forecast != null ? money(d.forecast) : '—') + '</td><td>' + (d.actual != null ? money(d.actual) : '—') + '</td><td>' + diffTxt(d.actual, d.forecast) + '</td></tr>';
+      });
+      h += '</table>';
+      if (w.source === 'typed') h += '<p class="note">The week’s forecast was typed on this page, so the days show your forecast file’s figures where it has them.</p>';
+      body.innerHTML = h;
+      det.appendChild(body);
+      z.appendChild(det);
+    });
+    z.appendChild(el('p', 'note', '<i class="dot kit"></i>forecast &nbsp; <i class="dot"></i>actual · green = above forecast, red = below (within 3% shows grey).'));
+    var rf = el('button', 'link', S.fvaLoading ? 'Refreshing…' : 'Refresh sales'); rf.onclick = function () { loadFva(true); render(); };
+    z.appendChild(rf);
+    return z;
+  }
+
   function ownerPanel(app) {
     if (!S.me || !S.me.owner) return;
     app.appendChild(el('h2', '', 'Manager access'));
@@ -952,6 +1016,7 @@ select.date{font:inherit;font-size:14px;padding:6px 10px;border:1px solid var(--
     for (var w = me.firstWeek; w <= lastMon; w = addDay(w, 7)) S.allWeeks.push(w);
     S.tab = dow;
     try { var sv = JSON.parse(localStorage.getItem('ro_sel') || 'null'); if (Array.isArray(sv)) { sv = sv.filter(function (x) { return S.allWeeks.indexOf(x) >= 0; }); if (sv.length) S.sel = sv; } } catch (e) {}
+    loadFva(false);
     loadWeeks(false);
   }).catch(function () { document.getElementById('app').innerHTML = '<p class="loading">Couldn\u2019t load. Check your connection and refresh the page.</p>'; });
 })();

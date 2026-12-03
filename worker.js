@@ -3438,6 +3438,64 @@ async function roScheduled(env, mon, detail) {
   diag.payRates = pr.diag;
   return { week: mon, days: out, diag: diag, builtAt: new Date().toISOString() };
 }
+/* Forecast vs actual sales (owner, 4 Dec 2026): the last n completed Mon-Sun weeks plus this
+   week up to yesterday. Actual = Square "Net Sales" ex GST per day (sq4 cache, v[1], before
+   card fees - the same basis as the forecast file). Forecast = a weekly figure typed on the
+   Wages page wins, else the forecast file's daily figures. Missing cache days (a few) are
+   fetched live from Square. */
+async function roForecastActual(env, n, refresh) {
+  const cfg = await sqCfg(env);
+  const tz = cfg.tz, roll = +cfg.roll || 0;
+  const today = tradingDay(Date.now(), tz, roll);
+  const dow = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  const thisMon = addDay(today, -dow);
+  const first = addDay(thisMon, -7 * n);
+  const last = addDay(today, -1);
+  const ck = 'fva:' + first + ':' + last;
+  if (!refresh) { try { const c = JSON.parse(await env.TOKENS.get(ck)); if (c && c.weeks) return c; } catch (e) {} }
+  const cache = {}, actual = {}, missing = [];
+  for (let d = first; d <= last; d = addDay(d, 1)) {
+    const arr = await sqReadMonth(env, tz, roll, d.slice(0, 7), cache);
+    const v = arr[+d.slice(8) - 1];
+    if (Array.isArray(v)) actual[d] = (v[1] || 0) / 100; else missing.push(d);
+  }
+  if (missing.length && missing.length <= 10 && env.POS_API_TOKEN) {
+    const runs = [];
+    for (const d of missing) { const l = runs[runs.length - 1]; if (l && addDay(l[1], 1) === d) l[1] = d; else runs.push([d, d]); }
+    for (const [a, b] of runs) {
+      const r = await sqCountDays(env, a, b, tz, roll, 14, 'ASC');
+      if (!r.complete) continue;
+      for (const [d, v] of Object.entries(r.byDay)) actual[d] = (v[1] || 0) / 100;
+      for (let d = a; d <= b; d = addDay(d, 1)) if (actual[d] == null && r.byDay[d] == null) actual[d] = 0;   /* closed / no sales */
+      await sqStoreDays(env, tz, roll, Object.entries(r.byDay), today, cache);
+    }
+  }
+  const st = await roSettings(env), file = st.file || { daily: {} };
+  const weeks = [];
+  for (let w = first; w <= thisMon; w = addDay(w, 7)) {
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = addDay(w, i);
+      if (d > last) break;
+      days.push({ date: d, forecast: file.daily[d] != null ? file.daily[d] : null, actual: actual[d] != null ? Math.round(actual[d] * 100) / 100 : null });
+    }
+    if (!days.length) continue;
+    const full = days.length === 7, typed = st.forecast[w];
+    const fileOk = days.every((x) => x.forecast != null);
+    const fileSum = fileOk ? days.reduce((t, x) => t + x.forecast, 0) : null;
+    /* typed weekly figure covers the whole week; for a part week it is used only if no file figures */
+    let fc = null, src = null;
+    if (typed != null && full) { fc = typed; src = 'typed'; }
+    else if (fileSum != null) { fc = fileSum; src = 'file'; }
+    else if (typed != null) { fc = typed * days.length / 7; src = 'typed-part'; }
+    const actOk = days.every((x) => x.actual != null);
+    weeks.push({ week: w, full, days, forecast: fc == null ? null : Math.round(fc * 100) / 100, source: src,
+      actual: actOk ? Math.round(days.reduce((t, x) => t + x.actual, 0) * 100) / 100 : null });
+  }
+  const out = { weeks, today, builtAt: new Date().toISOString() };
+  if (weeks.every((w) => w.actual != null)) await env.TOKENS.put(ck, JSON.stringify(out), { expirationTtl: 3600 });
+  return out;
+}
 async function roSettings(env) {
   let st = {};
   try { st = JSON.parse(await env.TOKENS.get('ro:settings')) || {}; } catch (e) {}
@@ -3557,6 +3615,11 @@ async function rosterRoute(env, request, url, path, ownerIn) {
     if (!env.ROSTERING_API_TOKEN) return json({ error: 'Connecteam not connected' }, 400);
     try { return json(await roScheduled(env, mon)); }
     catch (e) { return json({ error: 'Connecteam: ' + ((e && e.message) || 'failed') }, 502); }
+  }
+  if (path === '/api/roster/forecast-actual' && request.method === 'GET') {   /* owner, 4 Dec 2026 */
+    const n = Math.max(1, Math.min(12, +url.searchParams.get('weeks') || 5));
+    try { return json(await roForecastActual(env, n, url.searchParams.get('refresh') === '1')); }
+    catch (e) { return json({ error: (e && e.message) || 'failed' }, 502); }
   }
   if (path === '/api/roster/week' && request.method === 'GET') {
     const mon = url.searchParams.get('start') || '';
