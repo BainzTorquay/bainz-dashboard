@@ -56,6 +56,7 @@ input[type=email]{font:inherit;color:var(--ink);background:#fff;border:1.5px sol
 .tick{display:flex;gap:10px;align-items:flex-start;font-size:14px}
 .tick input{margin-top:4px;width:18px;height:18px;flex:none}
 input[type=file]{font:inherit;font-size:14px;width:100%}
+textarea{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;resize:vertical}
 select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
 .tag{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 </style>
@@ -138,12 +139,12 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <h2>Food safety certificate (DoFoodSafely)</h2>
     <p class="muted" style="margin:0">Enter their email and they get a link to the free DoFoodSafely course and a page to upload their certificate. They add their first name, surname, email and the certificate, and it goes straight into their folder in Bainz Staff Records. No emailing certificates.</p>
     <form class="form" id="fcForm">
-      <input type="text" id="fcFn" placeholder="First name" maxlength="40" autocomplete="off" aria-label="First name">
-      <input type="email" id="fcEm" placeholder="Their email" maxlength="120" autocomplete="off" aria-label="Their email">
-      <div class="actions full"><span></span><button class="btn" type="submit" id="fcGo">Email the invite</button></div>
+      <label class="full muted" for="fcList">Paste one or more emails, one per line. You can put a first name before the email so the email says hi to them, for example <b>Mia mia@gmail.com</b>.</label>
+      <textarea id="fcList" class="full" rows="6" placeholder="Mia mia@gmail.com&#10;sam.jones@gmail.com&#10;Jo, jo@hotmail.com" aria-label="Emails, one per line"></textarea>
+      <div class="actions full"><span class="muted" id="fcCount"></span><button class="btn" type="submit" id="fcGo">Email the invites</button></div>
       <div class="err full" id="fcErr" hidden></div>
     </form>
-    <div class="newlink" id="fcOut" hidden><div id="fcOutMsg" class="muted"></div><code id="fcUrl"></code></div>
+    <div class="newlink" id="fcOut" hidden><div id="fcOutMsg" class="muted"></div></div>
     <p class="muted" style="margin:0">Or share one link with everyone (they fill in their own details): <code id="fcAll"></code> <button class="btn ghost small" type="button" id="fcCopy">Copy</button> <span class="muted" id="fcCopied"></span></p>
     <h2 style="margin-top:6px">Waiting for</h2>
     <div class="list" id="fcOpen"></div>
@@ -237,6 +238,7 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   function fcLoad(){
     fetch('/api/staff/foodcert').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
       if(!d) return;
+      fcWaiting = d.open.map(function(l){ return String(l.email||'').toLowerCase(); });
       $('#fcOpen').innerHTML = d.open.length ? d.open.map(function(l){
         return '<div class="item"><div class="row"><div><b>'+esc(l.firstName||l.email)+'</b><div class="muted">'+esc(l.email)+' · sent '+when(l.created)+'</div></div><button class="btn ghost small" data-fccancel="'+esc(l.code)+'">Cancel</button></div></div>';
       }).join('') : '<p class="empty">Nobody waiting.</p>';
@@ -248,17 +250,53 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   }
   $('#fcAll').textContent = location.origin + '/foodcert';
   $('#fcCopy').addEventListener('click', function(){ if (navigator.clipboard) navigator.clipboard.writeText($('#fcAll').textContent).then(function(){ $('#fcCopied').textContent = 'Copied'; }); });
+  /* bulk (3 Dec 2026): one line per person, "Name email", "Name, email", "Name <email>" or just the email */
+  var fcWaiting = [];
+  function fcParse(text){
+    var out = [], seen = {}, bad = [];
+    text.split(/\n+/).forEach(function(line){
+      line = line.trim(); if (!line) return;
+      var m = line.match(/[^\s<>,;]+@[^\s<>,;]+\.[^\s<>,;]+/);
+      if (!m) { bad.push(line); return; }
+      var email = m[0].toLowerCase();
+      var name = line.replace(m[0], '').replace(/[<>,;:"()]/g, ' ').trim().split(/\s+/)[0] || '';
+      if (seen[email]) return; seen[email] = 1;
+      out.push({ email: email, firstName: name.charAt(0).toUpperCase() + name.slice(1) });
+    });
+    return { list: out, bad: bad };
+  }
+  $('#fcList').addEventListener('input', function(){
+    var n = fcParse(this.value).list.length;
+    $('#fcCount').textContent = n ? n + (n === 1 ? ' person' : ' people') : '';
+  });
   $('#fcForm').addEventListener('submit', function(e){
     e.preventDefault();
-    var em = $('#fcEm').value.trim(), fn = $('#fcFn').value.trim(), err = $('#fcErr'); err.hidden = true;
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { err.textContent = 'Add their email address.'; err.hidden = false; return; }
+    var err = $('#fcErr'); err.hidden = true;
+    var p = fcParse($('#fcList').value);
+    if (p.bad.length) { err.textContent = 'No email found on: ' + p.bad.join(' · '); err.hidden = false; return; }
+    if (!p.list.length) { err.textContent = 'Add at least one email address.'; err.hidden = false; return; }
+    var skip = p.list.filter(function(x){ return fcWaiting.indexOf(x.email) >= 0; });
+    var todo = p.list.filter(function(x){ return fcWaiting.indexOf(x.email) < 0; });
+    if (!todo.length) { err.textContent = 'Everyone on the list already has an invite waiting.'; err.hidden = false; return; }
     $('#fcGo').disabled = true;
-    post('/api/staff/foodcert',{firstName:fn, email:em}).then(function(d){
-      $('#fcGo').disabled = false;
-      if (!d.ok) { err.textContent = d.error || 'That didn’t work. Try again.'; err.hidden = false; return; }
-      $('#fcOutMsg').innerHTML = d.emailed ? '<span class="ok">Sent to ' + esc(em) + '.</span> Their personal link is below if you also want to text it.' : '<span class="err">The email didn’t send (' + esc(d.emailError) + ').</span> Copy the link and send it yourself.';
-      $('#fcUrl').textContent = d.url; $('#fcOut').hidden = false; $('#fcFn').value=''; $('#fcEm').value=''; fcLoad();
-    }).catch(function(){ $('#fcGo').disabled = false; err.textContent = 'That didn’t work. Try again.'; err.hidden = false; });
+    var sent = [], failed = [], i = 0;
+    function next(){
+      if (i >= todo.length) {
+        $('#fcGo').disabled = false; $('#fcGo').textContent = 'Email the invites';
+        var msg = sent.length ? '<span class="ok">Sent to ' + sent.length + (sent.length === 1 ? ' person' : ' people') + '.</span>' : '';
+        if (skip.length) msg += ' Skipped (invite already waiting): ' + esc(skip.map(function(x){ return x.email; }).join(', ')) + '.';
+        if (failed.length) msg += '<div class="err">Didn’t send: ' + failed.map(function(f){ return esc(f.email) + ' (' + esc(f.error) + ')'; }).join(', ') + '. They’re left in the box so you can try again.</div>';
+        $('#fcOutMsg').innerHTML = msg; $('#fcOut').hidden = false;
+        $('#fcList').value = failed.map(function(f){ return (f.firstName ? f.firstName + ' ' : '') + f.email; }).join('\n');
+        $('#fcCount').textContent = ''; fcLoad(); return;
+      }
+      var x = todo[i++];
+      $('#fcGo').textContent = 'Sending ' + i + ' of ' + todo.length + '…';
+      post('/api/staff/foodcert', x).then(function(d){
+        if (d.ok && d.emailed) sent.push(x); else failed.push({ email: x.email, firstName: x.firstName, error: (d && (d.error || d.emailError)) || 'failed' });
+      }).catch(function(){ failed.push({ email: x.email, firstName: x.firstName, error: 'no connection' }); }).then(next);
+    }
+    next();
   });
   $('#fcOpen').addEventListener('click', function(e){
     var c = e.target.getAttribute('data-fccancel'); if (!c) return;
