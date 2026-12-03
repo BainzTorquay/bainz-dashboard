@@ -141,6 +141,9 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <form class="form" id="fcForm">
       <label class="full muted" for="fcList">Paste one or more emails, one per line. You can put a first name before the email so the email says hi to them, for example <b>Mia mia@gmail.com</b>.</label>
       <textarea id="fcList" class="full" rows="6" placeholder="Mia mia@gmail.com&#10;sam.jones@gmail.com&#10;Jo, jo@hotmail.com" aria-label="Emails, one per line"></textarea>
+      <div class="full"><button class="btn ghost small" type="button" id="fcCt">Pick from Connecteam</button> <span class="muted" id="fcCtMsg"></span></div>
+      <div class="full list" id="fcCtList" hidden></div>
+      <div class="full row" id="fcCtActions" hidden><label class="muted"><input type="checkbox" id="fcCtAll"> Tick everyone without a certificate</label><button class="btn ghost small" type="button" id="fcCtAdd">Add ticked to the list</button></div>
       <div class="actions full"><span class="muted" id="fcCount"></span><button class="btn" type="submit" id="fcGo">Email the invites</button></div>
       <div class="err full" id="fcErr" hidden></div>
     </form>
@@ -268,6 +271,33 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   $('#fcList').addEventListener('input', function(){
     var n = fcParse(this.value).list.length;
     $('#fcCount').textContent = n ? n + (n === 1 ? ' person' : ' people') : '';
+  });
+  /* Pick staff from Connecteam (3 Dec 2026) */
+  $('#fcCt').addEventListener('click', function(){
+    $('#fcCtMsg').textContent = 'Loading…';
+    fetch('/api/staff/foodcert/team').then(function(r){ return r.json(); }).then(function(d){
+      if (!d.people) { $('#fcCtMsg').textContent = d.error || 'Couldn’t load staff.'; return; }
+      $('#fcCtMsg').textContent = d.people.length + ' active staff with an email';
+      $('#fcCtList').innerHTML = d.people.map(function(p, i){
+        var pill = p.state === 'done' ? '<span class="pill ok">Certificate in</span>' : p.state === 'waiting' ? '<span class="pill wait">Invite waiting</span>' : '';
+        return '<label class="trow" style="grid-template-columns:auto minmax(0,1fr) auto"><input type="checkbox" data-fcp="'+i+'"'+(p.state==='todo'?'':' disabled')+'><span><b>'+esc((p.firstName+' '+p.lastName).trim())+'</b><span class="muted"> · '+esc(p.email)+'</span></span>'+pill+'</label>';
+      }).join('') || '<p class="empty">No active staff with an email in Connecteam.</p>';
+      $('#fcCtList').hidden = false; $('#fcCtActions').hidden = !d.people.length;
+      $('#fcCtList').__people = d.people;
+    }).catch(function(){ $('#fcCtMsg').textContent = 'Couldn’t load staff. Try again.'; });
+  });
+  $('#fcCtAll').addEventListener('change', function(){
+    var on = this.checked;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-fcp]'), function(c){ if (!c.disabled) c.checked = on; });
+  });
+  $('#fcCtAdd').addEventListener('click', function(){
+    var ppl = $('#fcCtList').__people || [], box = $('#fcList');
+    var lines = box.value.trim() ? box.value.trim().split(/\n+/) : [];
+    Array.prototype.forEach.call(document.querySelectorAll('[data-fcp]:checked'), function(c){
+      var p = ppl[+c.getAttribute('data-fcp')]; if (p) lines.push((p.firstName ? p.firstName.split(' ')[0] + ' ' : '') + p.email);
+    });
+    box.value = lines.join('\n'); box.dispatchEvent(new Event('input'));
+    $('#fcCtList').hidden = true; $('#fcCtActions').hidden = true; $('#fcCtMsg').textContent = 'Added. Check the list, then tap Email the invites.';
   });
   $('#fcForm').addEventListener('submit', function(e){
     e.preventDefault();

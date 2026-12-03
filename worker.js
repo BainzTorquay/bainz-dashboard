@@ -4969,6 +4969,22 @@ async function obStaffRoute(env, request, url, path, manager) {
     let b = {}; try { b = await request.json(); } catch (e) {}
     return json(await fcMakeInvite(env, url.origin, b));
   }
+  /* Active staff from Connecteam, for the certificate invites (3 Dec 2026) */
+  if (path === '/api/staff/foodcert/team' && request.method === 'GET') {
+    try {
+      const uj = await ctFetch(env, '/users/v1/users?limit=500&userStatus=active');
+      const st = await fcStatus(env);
+      const all = ((await env.TOKENS.get('fc:index', 'json')) || []);
+      const people = ((uj.data && uj.data.users) || []).filter((u) => !u.isArchived && u.email).map((u) => {
+        const email = String(u.email).trim().toLowerCase();
+        const full = [u.firstName, u.lastName].filter(Boolean).join(' ').trim().toLowerCase();
+        const done = all.find((x) => String(x.email || '').toLowerCase() === email || (full && String(x.name || '').toLowerCase() === full));
+        const waiting = st.open.find((l) => String(l.email || '').toLowerCase() === email);
+        return { firstName: u.firstName || '', lastName: u.lastName || '', email, state: done ? 'done' : waiting ? 'waiting' : 'todo' };
+      }).sort((a, b) => (a.firstName + a.lastName).localeCompare(b.firstName + b.lastName));
+      return json({ people });
+    } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
+  }
   if (path === '/api/staff/foodcert/cancel' && request.method === 'POST') {
     let b = {}; try { b = await request.json(); } catch (e) {}
     if (b.code) await env.TOKENS.delete('fc:' + String(b.code).replace(/[^A-Za-z0-9_-]/g, ''));
