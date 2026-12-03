@@ -4987,7 +4987,7 @@ async function obStaffRoute(env, request, url, path, manager) {
   }
   if (path === '/api/staff/foodcert/cancel' && request.method === 'POST') {
     let b = {}; try { b = await request.json(); } catch (e) {}
-    if (b.code) await env.TOKENS.delete('fc:' + String(b.code).replace(/[^A-Za-z0-9_-]/g, ''));
+    if (b.code) { const c = String(b.code).replace(/[^A-Za-z0-9_-]/g, ''); await env.TOKENS.delete('fc:' + c); await fcPendingDrop(env, c); }
     return json({ ok: true });
   }
   if (path === '/api/staff/link' && request.method === 'POST') {
@@ -5510,14 +5510,76 @@ const FC_COURSE = 'https://dofoodsafely.health.vic.gov.au';
 const FC_DAYS = 60;
 const FC_MAX = 10 * 1024 * 1024;
 const FC_RATE_PER_HOUR = 30;
+/* OWNER DECISION 3 Dec 2026: certificate due 5 days after the invite is sent;
+   reminder to the staff member on day 4; hello@bainz.au told the morning after
+   the due day if it still isn't in. Run by the 5-minute daytime tick, which
+   reads one KV key (fc:next) and only does work on a day something is due. */
+const FC_DUE_DAYS = 5, FC_REMIND_DAY = 4;
+function fcAddDays(ymd, n) { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function fcNiceDate(ymd) { return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); }
+const FC_WHY = '<p>Handling food properly is how we keep our customers safe. Something as small as a missed hand wash, a fridge running warm, or a mix-up with allergens can make someone seriously ill, and for a customer with a food allergy a small mistake can be life-threatening. Our customers trust us with what they eat, so everyone at Bainz, front of house and kitchen, needs to really understand safe food handling. It\u2019s also something the law expects of every food business.</p>';
+async function fcPendingSave(env, list) {
+  await env.TOKENS.put('fc:pending', JSON.stringify(list));
+  const dates = [];
+  for (const p of list) {
+    if (!(p.reminded || []).includes('staff')) dates.push(fcAddDays(p.sent, FC_REMIND_DAY));
+    if (!(p.reminded || []).includes('owner')) dates.push(fcAddDays(p.due, 1));
+  }
+  if (dates.length) await env.TOKENS.put('fc:next', dates.sort()[0]); else await env.TOKENS.delete('fc:next');
+}
+async function fcPendingDrop(env, code) {
+  const list = (await env.TOKENS.get('fc:pending', 'json')) || [];
+  const left = list.filter((p) => p.code !== code);
+  if (left.length !== list.length) await fcPendingSave(env, left);
+}
+async function fcReminders(env, force) {
+  const next = await env.TOKENS.get('fc:next');
+  const today = obMelDate(new Date());
+  if (!next || (!force && next > today)) return;
+  const list = (await env.TOKENS.get('fc:pending', 'json')) || [];
+  let sends = 0; const overdue = [];
+  for (const p of list) {
+    p.reminded = p.reminded || [];
+    if (!p.reminded.includes('staff') && fcAddDays(p.sent, FC_REMIND_DAY) <= today && sends < 12) {
+      if (p.due >= today) {
+        try {
+          await obSendMail(env, p.email, 'Reminder: your food safety certificate is due ' + (p.due === today ? 'today' : 'tomorrow'),
+            '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+            + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
+            + '<p>' + (p.firstName ? 'Hi ' + obEsc(p.firstName) + ',' : 'Hi,') + '</p>'
+            + '<p>Just a reminder: we haven\u2019t received your DoFoodSafely certificate yet. Please do the course and upload your certificate by <b>' + obEsc(fcNiceDate(p.due)) + '</b>.</p>'
+            + '<p>If you haven\u2019t started, the free course is at <a href="' + FC_COURSE + '" style="color:#6B1A1A">dofoodsafely.health.vic.gov.au</a>.</p>'
+            + '<p style="margin:24px 0"><a href="' + p.url + '" style="background:#6B1A1A;color:#FDF7EE;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Upload my certificate</a></p>'
+            + '<p>Thanks!<br>Linda<br>Bainz \u00b7 4 Baines Crescent, Torquay</p></div>');
+          sends++; p.reminded.push('staff');
+        } catch (e) { /* tries again on the next tick */ }
+      } else p.reminded.push('staff');
+    }
+    if (!p.reminded.includes('owner') && fcAddDays(p.due, 1) <= today) overdue.push(p);
+  }
+  if (overdue.length) {
+    const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+      + '<p style="font-size:20px;font-weight:bold;margin:0 0 12px">Food safety certificate overdue</p>'
+      + '<p>' + (overdue.length === 1 ? 'This person hasn\u2019t' : 'These people haven\u2019t') + ' uploaded their DoFoodSafely certificate within 5 days. They were emailed a reminder on day 4.</p><ul>'
+      + overdue.map((p) => '<li><b>' + obEsc(p.firstName || p.email) + '</b> \u00b7 ' + obEsc(p.email) + ' \u00b7 sent ' + obEsc(fcNiceDate(p.sent)) + ', due ' + obEsc(fcNiceDate(p.due)) + '</li>').join('')
+      + '</ul><p>Their link still works if they upload late. You can see who\u2019s waiting on the New staff page.</p></div>';
+    try {
+      await obSendMail(env, OB_NOTIFY, 'Overdue food safety certificate' + (overdue.length > 1 ? 's (' + overdue.length + ')' : ': ' + (overdue[0].firstName || overdue[0].email)), html);
+      overdue.forEach((p) => p.reminded.push('owner'));
+    } catch (e) { /* tries again on the next tick */ }
+  }
+  /* both steps done: the link stays open for a late upload, but tracking stops */
+  await fcPendingSave(env, list.filter((p) => !(p.reminded.includes('staff') && p.reminded.includes('owner'))));
+}
 const FC_TYPES = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp' };
-async function fcSendInvite(env, to, firstName, link) {
+async function fcSendInvite(env, to, firstName, link, due) {
   const hi = firstName ? 'Hi ' + obEsc(firstName) + ',' : 'Hi,';
   return obSendMail(env, to, 'Bainz: your food safety certificate',
     '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
     + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
     + '<p>' + hi + '</p>'
-    + '<p>Everyone who works with food at Bainz needs a food handler certificate. Please do the free DoFoodSafely course from the Victorian Department of Health. It’s online, takes about an hour or two, and you get a certificate at the end.</p>'
+    + '<p>Everyone who works at Bainz needs a food handler certificate. Please do the free online DoFoodSafely course from the Victorian Department of Health and upload your certificate by <b>' + obEsc(fcNiceDate(due)) + '</b>.</p>'
+    + FC_WHY
     + '<p><b>1. Do the course</b><br>Go to <a href="' + FC_COURSE + '" style="color:#6B1A1A">dofoodsafely.health.vic.gov.au</a>, go through the topics, then do the assessment. When you pass, download or save your certificate (a PDF or a screenshot is fine).</p>'
     + '<p><b>2. Upload your certificate here</b><br>Please don’t email it to us. Use your link below so it goes straight into your staff file.</p>'
     + '<p style="margin:24px 0"><a href="' + link + '" style="background:#6B1A1A;color:#FDF7EE;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Upload my certificate</a></p>'
@@ -5529,22 +5591,28 @@ async function fcMakeInvite(env, origin, b) {
   const firstName = String(b.firstName || '').trim().slice(0, 40);
   if (!obEmailOk(email)) return { ok: false, error: 'Add their email address.' };
   const code = obCode();
-  const rec = { firstName, email, created: new Date().toISOString(), status: 'open' };
+  const sent = obMelDate(new Date()), due = fcAddDays(sent, FC_DUE_DAYS);
+  const rec = { firstName, email, created: new Date().toISOString(), sent, due, status: 'open' };
   await env.TOKENS.put('fc:' + code, JSON.stringify(rec), { expirationTtl: FC_DAYS * 86400 });
   const list = ((await env.TOKENS.get('fc:links', 'json')) || []).filter((l) => Date.now() - Date.parse(l.created) < FC_DAYS * 86400000);
   list.unshift({ code, created: rec.created });
   await env.TOKENS.put('fc:links', JSON.stringify(list.slice(0, 80)));
   const link = origin + '/foodcert/' + code;
   let emailed = false, emailError = '';
-  try { await fcSendInvite(env, email, firstName, link); emailed = true; }
+  try { await fcSendInvite(env, email, firstName, link, due); emailed = true; }
   catch (e) { emailError = (e && e.message) || 'failed'; }
-  return { ok: true, url: link, emailed, emailError };
+  if (emailed) {
+    const pend = (await env.TOKENS.get('fc:pending', 'json')) || [];
+    pend.push({ code, firstName, email, url: link, sent, due, reminded: [] });
+    await fcPendingSave(env, pend);
+  }
+  return { ok: true, url: link, emailed, emailError, due };
 }
 async function fcStatus(env) {
   const open = [];
   for (const l of ((await env.TOKENS.get('fc:links', 'json')) || [])) {
     const v = await env.TOKENS.get('fc:' + l.code, 'json');
-    if (v && v.status !== 'done') open.push({ code: l.code, firstName: v.firstName, email: v.email, created: v.created });
+    if (v && v.status !== 'done') open.push({ code: l.code, firstName: v.firstName, email: v.email, created: v.created, due: v.due || '' });
   }
   return { open, done: ((await env.TOKENS.get('fc:index', 'json')) || []).slice(0, 40) };
 }
@@ -5586,7 +5654,7 @@ async function fcSubmit(env, request, code) {
     return json({ ok: false, error: 'It didn’t save to your staff file. Please try again, or tell Linda.' }, 502);
   }
   const fileUrl = 'https://drive.google.com/file/d/' + fileId + '/view';
-  if (invite) { invite.status = 'done'; invite.doneAt = now.toISOString(); await env.TOKENS.put('fc:' + code, JSON.stringify(invite), { expirationTtl: 30 * 86400 }); }
+  if (invite) { invite.status = 'done'; invite.doneAt = now.toISOString(); await env.TOKENS.put('fc:' + code, JSON.stringify(invite), { expirationTtl: 30 * 86400 }); await fcPendingDrop(env, code); }
 
   try {
     await obSendMail(env, email, 'Bainz: we got your food safety certificate',
@@ -5620,7 +5688,7 @@ async function fcRoute(env, request, path) {
   let boot = { state: 'open', firstName: '', email: '', course: FC_COURSE };
   if (code) {
     const v = await env.TOKENS.get('fc:' + code, 'json');
-    boot = !v ? { state: 'expired' } : v.status === 'done' ? { state: 'done' } : { state: 'open', firstName: v.firstName || '', email: v.email || '', course: FC_COURSE };
+    boot = !v ? { state: 'expired' } : v.status === 'done' ? { state: 'done' } : { state: 'open', firstName: v.firstName || '', email: v.email || '', course: FC_COURSE, due: v.due ? fcNiceDate(v.due) : '' };
   }
   return htmlResponse(foodcertHtml.replace('/*__BOOT__*/null', JSON.stringify(boot).replace(/</g, '\\u003c')));
 }
@@ -5796,6 +5864,7 @@ export default {
     }
     if (event && event.cron === KS_TICK) {   /* every 5 min, daytime: a kitchen close set for a later time */
       try { await ksTick(env); } catch (e) { console.log('kitchen tick failed: ' + (e && e.message)); }
+      try { await fcReminders(env); } catch (e) { console.log('food cert reminders failed: ' + (e && e.message)); }
       return;
     }
     try { await obTfnReminders(env); } catch (e) { console.log('tfn reminders failed: ' + (e && e.message)); }

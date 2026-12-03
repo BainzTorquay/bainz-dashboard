@@ -137,7 +137,7 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
 
   <section class="card" id="fcCard">
     <h2>Food safety certificate (DoFoodSafely)</h2>
-    <p class="muted" style="margin:0">Enter their email and they get a link to the free DoFoodSafely course and a page to upload their certificate. They add their first name, surname, email and the certificate, and it goes straight into their folder in Bainz Staff Records. No emailing certificates.</p>
+    <p class="muted" style="margin:0">Enter their email and they get a link to the free DoFoodSafely course and a page to upload their certificate. They add their first name, surname, email and the certificate, and it goes straight into their folder in Bainz Staff Records. They have 5 days: they get a reminder on day 4, and hello@bainz.au is emailed the morning after the due day if it still isn’t in.</p>
     <form class="form" id="fcForm">
       <label class="full muted" for="fcList">Paste one or more emails, one per line. You can put a first name before the email so the email says hi to them, for example <b>Mia mia@gmail.com</b>.</label>
       <textarea id="fcList" class="full" rows="6" placeholder="Mia mia@gmail.com&#10;sam.jones@gmail.com&#10;Jo, jo@hotmail.com" aria-label="Emails, one per line"></textarea>
@@ -243,7 +243,9 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       if(!d) return;
       fcWaiting = d.open.map(function(l){ return String(l.email||'').toLowerCase(); });
       $('#fcOpen').innerHTML = d.open.length ? d.open.map(function(l){
-        return '<div class="item"><div class="row"><div><b>'+esc(l.firstName||l.email)+'</b><div class="muted">'+esc(l.email)+' · sent '+when(l.created)+'</div></div><button class="btn ghost small" data-fccancel="'+esc(l.code)+'">Cancel</button></div></div>';
+        var dueTxt = '';
+        if (l.due) { var late = new Date().toLocaleDateString('en-CA',{timeZone:'Australia/Melbourne'}) > l.due; dueTxt = ' · ' + (late ? '<span class="err">overdue</span> (was due ' : 'due ') + esc(new Date(l.due+'T12:00:00').toLocaleDateString('en-AU',{weekday:'short',day:'numeric',month:'short'})) + (late ? ')' : ''); }
+        return '<div class="item"><div class="row"><div><b>'+esc(l.firstName||l.email)+'</b><div class="muted">'+esc(l.email)+' · sent '+when(l.created)+dueTxt+'</div></div><button class="btn ghost small" data-fccancel="'+esc(l.code)+'">Cancel</button></div></div>';
       }).join('') : '<p class="empty">Nobody waiting.</p>';
       $('#fcDone').innerHTML = d.done.length ? d.done.map(function(x){
         var open = x.fileUrl ? '<a class="btn ghost small" href="'+esc(x.fileUrl)+'" target="_blank" rel="noopener">Open certificate</a>' : '<span class="pill ok">Saved</span>';

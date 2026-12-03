@@ -58,12 +58,14 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
 
   <form id="form" novalidate hidden>
     <h1 class="title">Food safety certificate</h1>
-    <p class="lead" id="hello">Everyone who works with food at Bainz needs a food handler certificate. It’s free and online.</p>
+    <p class="lead" id="hello">Everyone who works at Bainz needs a food handler certificate. It’s free and online.</p>
+    <p class="lead" id="dueLine" hidden></p>
+    <p class="lead">Handling food properly is how we keep our customers safe. A missed hand wash, a fridge running warm or an allergen mix-up can make someone seriously ill, so everyone, front of house and kitchen, needs to really understand it.</p>
 
     <div class="block">
       <h2 class="group">How it works</h2>
       <div class="steps">
-        <div class="step"><span class="n">1</span><div><b>Do the DoFoodSafely course</b><p>Free from the Victorian Department of Health. Go through the topics, then do the assessment. It takes about an hour or two.</p><a class="course" id="course" href="https://dofoodsafely.health.vic.gov.au" target="_blank" rel="noopener">Open DoFoodSafely ↗</a></div></div>
+        <div class="step"><span class="n">1</span><div><b>Do the DoFoodSafely course</b><p>Free from the Victorian Department of Health. Go through the topics, then do the assessment.</p><a class="course" id="course" href="https://dofoodsafely.health.vic.gov.au" target="_blank" rel="noopener">Open DoFoodSafely ↗</a></div></div>
         <div class="step"><span class="n">2</span><div><b>Save your certificate</b><p>When you pass, download the certificate or take a screenshot of it.</p></div></div>
         <div class="step"><span class="n">3</span><div><b>Upload it below</b><p>It goes straight into your staff file. No need to email it.</p></div></div>
       </div>
@@ -100,7 +102,8 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
   if (BOOT.state === 'done') { $('#already').hidden = false; return; }
   if (BOOT.state === 'expired') { $('#expired').hidden = false; return; }
   $('#form').hidden = false;
-  if (BOOT.firstName) { $('#firstName').value = BOOT.firstName; $('#hello').textContent = 'Hi ' + BOOT.firstName + '! Everyone who works with food at Bainz needs a food handler certificate. It’s free and online.'; }
+  if (BOOT.firstName) { $('#firstName').value = BOOT.firstName; $('#hello').textContent = 'Hi ' + BOOT.firstName + '! Everyone who works at Bainz needs a food handler certificate. It’s free and online.'; }
+  if (BOOT.due) { $('#dueLine').innerHTML = 'Please upload your certificate by <b></b>.'; $('#dueLine b').textContent = BOOT.due; $('#dueLine').hidden = false; }
   if (BOOT.email) $('#email').value = BOOT.email;
   if (BOOT.course) $('#course').href = BOOT.course;
 
