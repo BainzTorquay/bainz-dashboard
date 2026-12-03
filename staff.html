@@ -418,14 +418,19 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       $('#giEvMsg').textContent = d.ok ? 'Saved. New emails will use this.' : (d.error || 'Didn’t save.');
     }).catch(function(){ $('#giEvMsg').textContent = 'Didn’t save. Try again.'; });
   });
+  /* any layout works (3 Dec 2026): one per line, all on one line, or comma separated.
+     Each email takes the name written just before it. */
   function giParse(text){
-    var out = [], bad = [];
-    text.split(/\n+/).forEach(function(line){
-      line = line.trim(); if (!line) return;
-      var m = line.match(/[^\s<>,;]+@[^\s<>,;]+\.[^\s<>,;]+/);
-      if (!m) { bad.push(line); return; }
-      out.push({ email: m[0].toLowerCase(), name: line.replace(m[0], '').replace(/[<>,;:"()]/g, ' ').replace(/\s+/g, ' ').trim() });
-    });
+    var out = [], bad = [], seen = {}, re = /[^\s<>,;]+@[^\s<>,;]+\.[^\s<>,;]+/g, m, last = 0;
+    while ((m = re.exec(text))) {
+      var name = text.slice(last, m.index).replace(/[<>,;:"()\n\r\t]/g, ' ').replace(/\s+/g, ' ').trim();
+      last = m.index + m[0].length;
+      var email = m[0].replace(/[.)]+$/, '').toLowerCase();
+      if (seen[email]) continue; seen[email] = 1;
+      out.push({ email: email, name: name.length > 60 ? '' : name });
+    }
+    var tail = text.slice(last).trim();
+    if (tail) bad.push(tail);
     return { list: out, bad: bad };
   }
   $('#giText').addEventListener('input', function(){ var n = giParse(this.value).list.length; $('#giAddCount').textContent = n ? n + (n === 1 ? ' person' : ' people') : ''; });
