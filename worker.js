@@ -5284,9 +5284,9 @@ const CAT_EDIT_FIELDS = ['directions', 'date', 'time', 'people', 'diet', 'allerg
 
 /* ---------------- Local artists (7 Dec 2026) ----------------
    OWNER REQUEST 7 Dec 2026: public form at /artists for local artists to express
-   interest in displaying their artwork at Bainz over the busy summer. Fields: name,
-   what they do, email, phone (optional), website, Instagram (at least one link),
-   expression-of-interest tick, comments (e.g. when the artwork is available).
+   interest in displaying their artwork at Bainz over the busy summer. Fields (owner,
+   7 Dec 2026 update): name, email, website + Instagram (both required),
+   expression-of-interest tick, artwork ready now? (if not: when), comments.
    Each one is emailed to hello@bainz.au (Reply-To = the artist) and the artist gets
    a copy. KV: art:<code> (kept ~13 months), art:index, artrl:<ip> (5 an hour). */
 function artLink(v, insta) {
@@ -5302,12 +5302,14 @@ async function artRoute(env, request, path) {
   try { b = await request.json(); } catch (e) { return json({ ok: false, error: 'Something went wrong. Try again.' }, 400); }
   if (b.website) return json({ ok: true });   /* bot trap */
   const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
-  const a = { name: s(b.name, 80), what: s(b.what, 200), email: s(b.email, 120).toLowerCase(), phone: s(b.phone, 30),
+  const a = { name: s(b.name, 80), email: s(b.email, 120).toLowerCase(), ready: b.ready === 'yes' ? 'yes' : b.ready === 'no' ? 'no' : '', when: s(b.when, 200),
     site: artLink(s(b.site, 300), false), instagram: artLink(s(b.instagram, 200), true), comments: s(b.comments, 2000) };
   if (!a.name) return json({ ok: false, error: 'Add your name.' }, 400);
-  if (!a.what) return json({ ok: false, error: 'Tell us what kind of art you make.' }, 400);
   if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/.test(a.email)) return json({ ok: false, error: 'Check your email address.' }, 400);
-  if (!a.site && !a.instagram) return json({ ok: false, error: 'Add your website or Instagram so we can see your work.' }, 400);
+  if (!a.site) return json({ ok: false, error: 'Add your website.' }, 400);
+  if (!a.instagram) return json({ ok: false, error: 'Add your Instagram.' }, 400);
+  if (!a.ready) return json({ ok: false, error: 'Tell us if your artwork is ready to display.' }, 400);
+  if (a.ready === 'no' && !a.when) return json({ ok: false, error: 'Tell us roughly when you’d like to display it.' }, 400);
   if (!b.eoi) return json({ ok: false, error: 'Tick the box to send your expression of interest.' }, 400);
   const ip = request.headers.get('CF-Connecting-IP') || 'x';
   const rl = parseInt((await env.TOKENS.get('artrl:' + ip)) || '0', 10);
@@ -5317,13 +5319,14 @@ async function artRoute(env, request, path) {
   const row = (k, v) => '<tr><td style="padding:3px 14px 3px 0;vertical-align:top;color:#8C4A44">' + k + '</td><td style="padding:3px 0">' + v + '</td></tr>';
   const link = (u) => '<a href="' + obEsc(u) + '" style="color:#6B1A1A">' + obEsc(u.replace(/^https?:\/\/(www\.)?/i, '')) + '</a>';
   const table = (withContact) => '<table style="border-collapse:collapse;font-size:15px;margin:6px 0 10px">'
-    + row('Name', obEsc(a.name)) + row('What they do', obEsc(a.what))
+    + row('Name', obEsc(a.name))
     + (a.site ? row('Website', link(a.site)) : '') + (a.instagram ? row('Instagram', link(a.instagram)) : '')
-    + (withContact ? row('Email', obEsc(a.email)) + (a.phone ? row('Phone', obEsc(a.phone)) : '') : '')
+    + (withContact ? row('Email', obEsc(a.email)) : '')
     + row('Summer', 'Wants to display their artwork at Bainz over summer')
+    + row('Artwork ready?', a.ready === 'yes' ? 'Yes, ready now' : 'Not yet. Would like to display: ' + obEsc(a.when))
     + (a.comments ? row('Comments', obEsc(a.comments).replace(/\n/g, '<br>')) : '') + '</table>';
   try {
-    await catMail(env, CAT_NOTIFY, 'Local artist: ' + a.name + ' (' + a.what.slice(0, 60) + ')',
+    await catMail(env, CAT_NOTIFY, 'Local artist: ' + a.name + (a.ready === 'yes' ? ' (artwork ready now)' : ' (from ' + a.when.slice(0, 60) + ')'),
       catWrap('New local artist expression of interest', table(true) + '<p>Reply to this email to write to them directly.</p>'), a.email);
     o.mailed = true;
   } catch (e) { o.mailError = String(e && e.message); }
@@ -5334,7 +5337,7 @@ async function artRoute(env, request, path) {
   } catch (e) {}
   await env.TOKENS.put('art:' + o.code, JSON.stringify(o), { expirationTtl: CAT_KEEP });
   const idx = (await env.TOKENS.get('art:index', 'json')) || [];
-  await env.TOKENS.put('art:index', JSON.stringify([{ code: o.code, name: a.name, what: a.what, created: o.created }, ...idx].slice(0, 500)));
+  await env.TOKENS.put('art:index', JSON.stringify([{ code: o.code, name: a.name, ready: a.ready, when: a.when, created: o.created }, ...idx].slice(0, 500)));
   return json({ ok: true });
 }
 
