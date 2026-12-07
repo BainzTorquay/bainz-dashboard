@@ -53,6 +53,7 @@ import sdsHtml from './public/sds/index.html';
 import indContent from './induction-content.js';
 import foodcertHtml from './foodcert.html';
 import giHtml from './gi.html';
+import artistsHtml from './artists.html';
 
 /* ----------------------------------------------------------------------------
    Provider adapters - THE PART YOU BUILD.
@@ -5281,6 +5282,62 @@ function catDiff(a, b) {
 }
 const CAT_EDIT_FIELDS = ['directions', 'date', 'time', 'people', 'diet', 'allergies', 'notes', 'name', 'phone', 'company'];
 
+/* ---------------- Local artists (7 Dec 2026) ----------------
+   OWNER REQUEST 7 Dec 2026: public form at /artists for local artists to express
+   interest in displaying their artwork at Bainz over the busy summer. Fields: name,
+   what they do, email, phone (optional), website, Instagram (at least one link),
+   expression-of-interest tick, comments (e.g. when the artwork is available).
+   Each one is emailed to hello@bainz.au (Reply-To = the artist) and the artist gets
+   a copy. KV: art:<code> (kept ~13 months), art:index, artrl:<ip> (5 an hour). */
+function artLink(v, insta) {
+  v = String(v || '').trim();
+  if (!v) return '';
+  if (insta && !/^https?:\/\//i.test(v) && !/instagram\.com/i.test(v)) return 'https://instagram.com/' + v.replace(/^@/, '').replace(/\/+$/, '');
+  return /^https?:\/\//i.test(v) ? v : 'https://' + v;
+}
+async function artRoute(env, request, path) {
+  if (path === '/artists') return htmlResponse(artistsHtml);
+  if (request.method !== 'POST') return json({ error: 'not found' }, 404);
+  let b = {};
+  try { b = await request.json(); } catch (e) { return json({ ok: false, error: 'Something went wrong. Try again.' }, 400); }
+  if (b.website) return json({ ok: true });   /* bot trap */
+  const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const a = { name: s(b.name, 80), what: s(b.what, 200), email: s(b.email, 120).toLowerCase(), phone: s(b.phone, 30),
+    site: artLink(s(b.site, 300), false), instagram: artLink(s(b.instagram, 200), true), comments: s(b.comments, 2000) };
+  if (!a.name) return json({ ok: false, error: 'Add your name.' }, 400);
+  if (!a.what) return json({ ok: false, error: 'Tell us what kind of art you make.' }, 400);
+  if (!/^[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+$/.test(a.email)) return json({ ok: false, error: 'Check your email address.' }, 400);
+  if (!a.site && !a.instagram) return json({ ok: false, error: 'Add your website or Instagram so we can see your work.' }, 400);
+  if (!b.eoi) return json({ ok: false, error: 'Tick the box to send your expression of interest.' }, 400);
+  const ip = request.headers.get('CF-Connecting-IP') || 'x';
+  const rl = parseInt((await env.TOKENS.get('artrl:' + ip)) || '0', 10);
+  if (rl >= 5) return json({ ok: false, error: 'Lots of forms from here already. Email hello@bainz.au instead.' }, 429);
+  await env.TOKENS.put('artrl:' + ip, String(rl + 1), { expirationTtl: 3600 });
+  const o = { code: obCode(), created: new Date().toISOString(), ...a };
+  const row = (k, v) => '<tr><td style="padding:3px 14px 3px 0;vertical-align:top;color:#8C4A44">' + k + '</td><td style="padding:3px 0">' + v + '</td></tr>';
+  const link = (u) => '<a href="' + obEsc(u) + '" style="color:#6B1A1A">' + obEsc(u.replace(/^https?:\/\/(www\.)?/i, '')) + '</a>';
+  const table = (withContact) => '<table style="border-collapse:collapse;font-size:15px;margin:6px 0 10px">'
+    + row('Name', obEsc(a.name)) + row('What they do', obEsc(a.what))
+    + (a.site ? row('Website', link(a.site)) : '') + (a.instagram ? row('Instagram', link(a.instagram)) : '')
+    + (withContact ? row('Email', obEsc(a.email)) + (a.phone ? row('Phone', obEsc(a.phone)) : '') : '')
+    + row('Summer', 'Wants to display their artwork at Bainz over summer')
+    + (a.comments ? row('Comments', obEsc(a.comments).replace(/\n/g, '<br>')) : '') + '</table>';
+  try {
+    await catMail(env, CAT_NOTIFY, 'Local artist: ' + a.name + ' (' + a.what.slice(0, 60) + ')',
+      catWrap('New local artist expression of interest', table(true) + '<p>Reply to this email to write to them directly.</p>'), a.email);
+    o.mailed = true;
+  } catch (e) { o.mailError = String(e && e.message); }
+  try {
+    await catMail(env, a.email, 'Bainz: thanks for your interest in showing your art',
+      catWrap('Thanks, ' + a.name.split(' ')[0] + '!', '<p>We’ve got your expression of interest to display your artwork at Bainz this summer. Here’s what you sent:</p>'
+        + table(false) + '<p>We’ll be in touch soon. If anything changes, just reply to this email.</p>'), CAT_NOTIFY);
+  } catch (e) {}
+  await env.TOKENS.put('art:' + o.code, JSON.stringify(o), { expirationTtl: CAT_KEEP });
+  const idx = (await env.TOKENS.get('art:index', 'json')) || [];
+  await env.TOKENS.put('art:index', JSON.stringify([{ code: o.code, name: a.name, what: a.what, created: o.created }, ...idx].slice(0, 500)));
+  return json({ ok: true });
+}
+
 /* ---- routes ---- */
 async function catPublicRoute(env, request, url, path) {
   const origin = url.origin;
@@ -5939,6 +5996,8 @@ export default {
     /* Kitchen close / reopen (29 Oct 2026): public through the QR code only. */
     if (path.startsWith('/k/') || path.startsWith('/api/k/') || path === '/ordering' || path.startsWith('/api/ordering')) return koRoute(env, request, path);
     /* Catering (6 Nov 2026): public inquiry form + each customer's own order link. */
+    /* Local artists (7 Dec 2026): public expression of interest form. */
+    if (path === '/artists' || path === '/api/artists') return artRoute(env, request, path);
     if (path === '/catering' || path.startsWith('/catering/') || path === '/api/catering/inquiry' || path.startsWith('/api/catering/o/')) return catPublicRoute(env, request, url, path);
     const tfnM = /^\/(api\/)?tfn\/([A-Za-z0-9_-]{16,40})$/.exec(path);
     if (tfnM) {
