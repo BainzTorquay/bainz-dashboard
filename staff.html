@@ -194,7 +194,13 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
 
   <section class="card" id="grCard">
     <h2>Interview results</h2>
-    <p class="muted" style="margin:0">Pick which email each applicant gets: the job offer, the Pond Cafe email (we loved you, limited spots, Pond Cafe would love to hear from you) or the not this time email. Then tap Send. Nobody gets the same email twice. The people are the ones on the Group interview list above, so add anyone missing there first.</p>
+    <p class="muted" style="margin:0">Pick which email each applicant gets: the job offer, the Pond Cafe email (we loved you, limited spots, Pond Cafe would love to hear from you) or the not this time email. Then tap Send. Nobody gets the same email twice. Add anyone who isn’t on the list yet in the box below.</p>
+    <form class="form" id="grAddForm">
+      <label class="full" for="grText"><b>Add applicants</b> <span class="muted">· paste names and emails, one person per line. Anyone already on the list is skipped.</span></label>
+      <textarea id="grText" class="full" rows="5" placeholder="Mia Wilkins mia@gmail.com&#10;Sam Jones sam.jones@gmail.com" aria-label="Applicants to add, one per line"></textarea>
+      <div class="actions full"><span class="muted" id="grAddCount"></span><button class="btn small" type="submit" id="grAddGo">Add to the list</button></div>
+      <div class="err full" id="grAddErr" hidden></div>
+    </form>
     <div class="row" id="grCounts"></div>
     <div class="list" id="grList"><p class="empty">Loading…</p></div>
     <div class="row" id="grActions" hidden>
@@ -568,6 +574,21 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       }).catch(function(){ failed.push({ name: p.name, email: p.email, error: 'no connection' }); }).then(next);
     }
     next();
+  });
+  $('#grText').addEventListener('input', function(){ var n = giParse(this.value).list.length; $('#grAddCount').textContent = n ? n + (n === 1 ? ' person' : ' people') : ''; });
+  $('#grAddForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    var err = $('#grAddErr'); err.hidden = true;
+    var p = giParse($('#grText').value);
+    if (p.bad.length) { err.textContent = 'No email found on: ' + p.bad.join(' · '); err.hidden = false; return; }
+    if (!p.list.length) { err.textContent = 'Paste at least one name and email.'; err.hidden = false; return; }
+    $('#grAddGo').disabled = true;
+    post('/api/staff/gi/add', { people: p.list }).then(function(d){
+      $('#grAddGo').disabled = false;
+      if (!d.ok) { err.textContent = d.error || 'Didn’t add.'; err.hidden = false; return; }
+      $('#grText').value = ''; $('#grAddCount').textContent = 'Added ' + d.added + (d.skipped.length ? ' · ' + d.skipped.length + ' already on the list' : '') + '.';
+      giLoad();
+    }).catch(function(){ $('#grAddGo').disabled = false; err.textContent = 'Didn’t add. Try again.'; err.hidden = false; });
   });
   function grCollect(){
     var b = { pondEmail: $('#grPond').value };
