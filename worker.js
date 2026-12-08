@@ -5059,6 +5059,10 @@ async function obStaffRoute(env, request, url, path, manager) {
     if (act === 'invite') return json(await giInvite(env, url.origin, b));
     if (act === 'remove') return json(await giRemove(env, b));
     if (act === 'event') return json(await giSetEvent(env, b));
+    if (act === 'result/templates') return json(await giSaveTemplates(env, b));
+    if (act === 'result/pick') return json(await giPick(env, b));
+    if (act === 'result/send') return json(await giSendResult(env, b));
+    if (act === 'result/test') return json(await giTestResult(env, b));
     return json({ error: 'not found' }, 404);
   }
   if (path === '/api/staff/foodcert/cancel' && request.method === 'POST') {
@@ -5852,11 +5856,12 @@ async function giStatus(env) {
   for (const p of people) {
     const s = await env.TOKENS.get('gi:s:' + p.code, 'json');
     const a = await env.TOKENS.get('gi:a:' + p.code, 'json');
-    out.push({ id: p.id, name: p.name, email: p.email, added: p.added, sentAt: (s && s.sentAt) || '', answer: (a && a.answer) || '', answeredAt: (a && a.at) || '', note: (a && a.note) || '' });
+    const r = await env.TOKENS.get('gi:r:' + p.code, 'json');
+    out.push({ id: p.id, name: p.name, email: p.email, added: p.added, sentAt: (s && s.sentAt) || '', answer: (a && a.answer) || '', answeredAt: (a && a.at) || '', note: (a && a.note) || '', pick: (r && r.pick) || '', resultSent: (r && r.sent) || '', resultSentAt: (r && r.sentAt) || '' });
   }
   const c = { yes: 0, no: 0, waiting: 0, notSent: 0 };
   out.forEach((p) => { if (p.answer === 'yes') c.yes++; else if (p.answer === 'no') c.no++; else if (p.sentAt) c.waiting++; else c.notSent++; });
-  return { event: await giEvent(env), people: out, counts: c };
+  return { event: await giEvent(env), people: out, counts: c, templates: await giTemplates(env) };
 }
 async function giAdd(env, b) {
   const list = Array.isArray(b.people) ? b.people : [];
@@ -5903,7 +5908,7 @@ async function giRemove(env, b) {
   const people = await giPeople(env);
   const ids = Array.isArray(b.ids) ? b.ids.map(String) : [String(b.id || '')];
   const gone = people.filter((x) => ids.includes(x.id));
-  for (const p of gone) { await env.TOKENS.delete('gi:s:' + p.code); await env.TOKENS.delete('gi:a:' + p.code); }
+  for (const p of gone) { await env.TOKENS.delete('gi:s:' + p.code); await env.TOKENS.delete('gi:a:' + p.code); await env.TOKENS.delete('gi:r:' + p.code); }
   await env.TOKENS.put('gi:people', JSON.stringify(people.filter((x) => !ids.includes(x.id))));
   return { ok: true, removed: gone.length };
 }
@@ -5913,6 +5918,94 @@ async function giSetEvent(env, b) {
   if (!when) return { ok: false, error: 'Add the day and time.' };
   await env.TOKENS.put('gi:event', JSON.stringify({ when, where: where || GI_DEFAULT_EVENT.where }));
   return { ok: true };
+}
+/* ---- Interview results emails (8 Dec 2026) ----
+   OWNER REQUEST 8 Dec 2026: after the group interview, pick for each applicant
+   which email they get: the job offer, the "Pond Cafe is hiring" email (we
+   loved you, limited spots, our friends at Pond Cafe would love to hear from
+   you) or the plain "not this time" email. The three emails are editable on
+   the New staff page (KV gi:tpl). {first} = first name, {pond_email} = the
+   Pond Cafe email typed on the page. Per person KV gi:r:<code> {pick, sent,
+   sentAt}; the pick is saved as soon as it is chosen, and each person is
+   emailed by their own POST, like the invites. Nobody gets the same kind of
+   email twice unless the owner ticks "send again". */
+const GI_RESULT_KINDS = ['offer', 'pond', 'sorry'];
+const GI_TPL_DEFAULT = {
+  offer: { subject: 'Welcome to the Bainz team!', body: 'Hi {first},\n\nThank you so much for applying to Bainz. We loved getting to know you, and we’re really happy to offer you a junior position with us this summer!\n\nWe’ll be in touch in the next few days with your next steps, including your new starter form and your first shifts.\n\nIf you have any questions, just reply to this email.\n\nWelcome to the team!\nLinda\nBainz · 4 Baines Crescent, Torquay' },
+  pond: { subject: 'Thank you from Bainz', body: 'Hi {first},\n\nThank you so much for applying to Bainz. We really loved meeting you, and this was a hard decision. We only had a limited number of spots this summer, so we’re not able to offer you a position this time.\n\nThe good news: our friends at Pond Cafe are looking for staff right now. We told them we’d met a few amazing people we weren’t able to offer a job to, and they would love for you to reach out to them directly at {pond_email}.\n\nThanks again, and we hope to see you around!\nLinda\nBainz · 4 Baines Crescent, Torquay' },
+  sorry: { subject: 'Thank you from Bainz', body: 'Hi {first},\n\nThank you for applying to work at Bainz, and for your interest in joining our team. We had so many great applicants this summer and only a limited number of spots, so unfortunately we’re not able to offer you a position this time.\n\nWe really appreciate you taking the time to apply, and we’d love you to keep us in mind in the future.\n\nAll the best,\nLinda\nBainz · 4 Baines Crescent, Torquay' },
+  pondEmail: ''
+};
+async function giTemplates(env) {
+  const t = (await env.TOKENS.get('gi:tpl', 'json')) || {};
+  const out = { pondEmail: String(t.pondEmail || '') };
+  for (const k of GI_RESULT_KINDS) out[k] = Object.assign({}, GI_TPL_DEFAULT[k], t[k] || {});
+  return out;
+}
+async function giSaveTemplates(env, b) {
+  const out = {};
+  for (const k of GI_RESULT_KINDS) {
+    const x = (b && b[k]) || {};
+    const subject = String(x.subject || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    const body = String(x.body || '').replace(/\r\n?/g, '\n').trim().slice(0, 4000);
+    if (!subject || !body) return { ok: false, error: 'Each email needs a subject and some words.' };
+    out[k] = { subject, body };
+  }
+  const pond = String((b && b.pondEmail) || '').trim().toLowerCase().slice(0, 120);
+  if (pond && !obEmailOk(pond)) return { ok: false, error: 'The Pond Cafe email doesn’t look right.' };
+  out.pondEmail = pond;
+  await env.TOKENS.put('gi:tpl', JSON.stringify(out));
+  return { ok: true };
+}
+async function giPick(env, b) {
+  const people = await giPeople(env);
+  const ids = Array.isArray(b.ids) ? b.ids.map(String) : [String(b.id || '')];
+  const pick = GI_RESULT_KINDS.includes(b.pick) ? b.pick : '';
+  let n = 0;
+  for (const p of people.filter((x) => ids.includes(x.id))) {
+    const r = (await env.TOKENS.get('gi:r:' + p.code, 'json')) || {};
+    r.pick = pick;
+    await env.TOKENS.put('gi:r:' + p.code, JSON.stringify(r), { expirationTtl: 180 * 86400 });
+    n++;
+  }
+  return { ok: true, changed: n };
+}
+function giResultHtml(tpl, kind, first, pondEmail) {
+  const t = tpl[kind];
+  const fill = (s) => s.replace(/\{first\}/g, first || 'there');
+  const bodyEsc = obEsc(fill(t.body)).replace(/\{pond_email\}/g, pondEmail ? '<a href="mailto:' + obEsc(pondEmail) + '" style="color:#6B1A1A;font-weight:bold">' + obEsc(pondEmail) + '</a>' : '[Pond Cafe email]');
+  const paras = bodyEsc.split(/\n{2,}/).map((x) => '<p>' + x.replace(/\n/g, '<br>') + '</p>').join('');
+  return {
+    subject: fill(t.subject).replace(/\{pond_email\}/g, pondEmail || ''),
+    html: '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+      + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>' + paras + '</div>'
+  };
+}
+async function giSendResult(env, b) {
+  const people = await giPeople(env);
+  const p = people.find((x) => x.id === String(b.id || ''));
+  if (!p) return { ok: false, error: 'Not on the list any more.' };
+  const r = (await env.TOKENS.get('gi:r:' + p.code, 'json')) || {};
+  const kind = r.pick;
+  if (!GI_RESULT_KINDS.includes(kind)) return { ok: false, error: 'No email picked.' };
+  if (r.sent === kind && !b.again) return { ok: false, error: 'Already sent this one.' };
+  const tpl = await giTemplates(env);
+  if (kind === 'pond' && /\{pond_email\}/.test(tpl.pond.body + tpl.pond.subject) && !tpl.pondEmail) return { ok: false, error: 'Add the Pond Cafe email first.' };
+  const m = giResultHtml(tpl, kind, giFirst(p.name), tpl.pondEmail);
+  try { await obSendMail(env, p.email, m.subject, m.html); }
+  catch (e) { return { ok: false, error: (e && e.message) || 'email failed' }; }
+  r.sent = kind; r.sentAt = new Date().toISOString();
+  await env.TOKENS.put('gi:r:' + p.code, JSON.stringify(r), { expirationTtl: 180 * 86400 });
+  return { ok: true };
+}
+async function giTestResult(env, b) {
+  const kind = GI_RESULT_KINDS.includes(b.kind) ? b.kind : '';
+  if (!kind) return { ok: false, error: 'Which email?' };
+  const tpl = await giTemplates(env);
+  const m = giResultHtml(tpl, kind, 'Mia', tpl.pondEmail);
+  try { await obSendMail(env, OB_NOTIFY, '[Test] ' + m.subject, m.html); }
+  catch (e) { return { ok: false, error: (e && e.message) || 'email failed' }; }
+  return { ok: true, to: OB_NOTIFY };
 }
 async function giAnswer(env, request, code) {
   const hourKey = 'gi:rate:' + new Date().toISOString().slice(0, 13);

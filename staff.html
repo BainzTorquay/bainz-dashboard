@@ -59,6 +59,10 @@ input[type=file]{font:inherit;font-size:14px;width:100%}
 textarea{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;resize:vertical}
 select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
 .tag{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.grT{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px}
+.grT input{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px}
+.grT .btn{justify-self:start}
+.trow select.grPick{min-width:150px}
 </style>
 </head><body>
 <div class="wrap">
@@ -184,6 +188,30 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
         <textarea id="giText" class="full" rows="6" placeholder="Mia Wilkins mia@gmail.com&#10;Sam Jones, sam.jones@gmail.com" aria-label="Applicants, one per line"></textarea>
         <div class="actions full"><span class="muted" id="giAddCount"></span><button class="btn small" type="submit" id="giAddGo">Add to the list</button></div>
         <div class="err full" id="giAddErr" hidden></div>
+      </form>
+    </details>
+  </section>
+
+  <section class="card" id="grCard">
+    <h2>Interview results</h2>
+    <p class="muted" style="margin:0">Pick which email each applicant gets: the job offer, the Pond Cafe email (we loved you, limited spots, Pond Cafe would love to hear from you) or the not this time email. Then tap Send. Nobody gets the same email twice. The people are the ones on the Group interview list above, so add anyone missing there first.</p>
+    <div class="row" id="grCounts"></div>
+    <div class="list" id="grList"><p class="empty">Loading…</p></div>
+    <div class="row" id="grActions" hidden>
+      <button class="btn ghost small" type="button" id="grRest">Everyone not picked: Not this time</button>
+      <button class="btn" type="button" id="grSend">Send</button>
+    </div>
+    <div class="newlink" id="grOut" hidden><div id="grOutMsg" class="muted"></div></div>
+    <details id="grEdit">
+      <summary style="cursor:pointer;font-weight:700">Edit the three emails</summary>
+      <form class="form" id="grTpl" style="margin-top:10px">
+        <p class="full muted" style="margin:0">Write <b>{first}</b> where their first name goes, and <b>{pond_email}</b> where the Pond Cafe email goes. Leave an empty line between paragraphs.</p>
+        <label class="full" for="grPond"><b>Pond Cafe email</b></label>
+        <input class="full" type="email" id="grPond" maxlength="120" placeholder="e.g. jobs@pondcafe.com.au">
+        <div class="full grT" data-k="offer"><b>Job offer</b><input type="text" maxlength="150" aria-label="Job offer subject" placeholder="Subject"><textarea rows="10" aria-label="Job offer email"></textarea><button class="btn ghost small" type="button" data-test="offer">Send me a test</button></div>
+        <div class="full grT" data-k="pond"><b>Pond Cafe</b><input type="text" maxlength="150" aria-label="Pond Cafe subject" placeholder="Subject"><textarea rows="11" aria-label="Pond Cafe email"></textarea><button class="btn ghost small" type="button" data-test="pond">Send me a test</button></div>
+        <div class="full grT" data-k="sorry"><b>Not this time</b><input type="text" maxlength="150" aria-label="Not this time subject" placeholder="Subject"><textarea rows="10" aria-label="Not this time email"></textarea><button class="btn ghost small" type="button" data-test="sorry">Send me a test</button></div>
+        <div class="actions full"><span class="muted" id="grTplMsg">Tests go to hello@bainz.au, with Mia as the name.</span><button class="btn small" type="submit">Save the emails</button></div>
       </form>
     </details>
   </section>
@@ -475,6 +503,93 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       }).catch(function(){ failed.push({ id: p.id, name: p.name, email: p.email, error: 'no connection' }); }).then(next);
     }
     next();
+  });
+  /* Interview results (8 Dec 2026) */
+  var GR_LABEL = { offer: 'Job offer', pond: 'Pond Cafe', sorry: 'Not this time' };
+  function grTodo(){ return GI.people.filter(function(p){ return p.pick && p.resultSent !== p.pick; }); }
+  function grDraw(){
+    var c = { offer: 0, pond: 0, sorry: 0, none: 0, sent: 0 };
+    GI.people.forEach(function(p){ if (p.pick) c[p.pick]++; else c.none++; if (p.resultSent) c.sent++; });
+    $('#grCounts').innerHTML = '<span><span class="pill ok">' + c.offer + ' job offer</span> <span class="pill wait">' + c.pond + ' Pond Cafe</span> <span class="pill wait">' + c.sorry + ' not this time</span>' + (c.none ? ' <span class="pill no">' + c.none + ' not picked</span>' : '') + '</span><span class="muted">' + c.sent + ' sent</span>';
+    var rows = GI.people.slice().sort(function(a, b){ return String(a.name || a.email).localeCompare(String(b.name || b.email)); });
+    $('#grList').innerHTML = rows.length ? rows.map(function(p){
+      var sel = '<select class="grPick" data-gr="' + esc(p.id) + '" aria-label="Email for ' + esc(p.name || p.email) + '"><option value="">Pick…</option>' + ['offer','pond','sorry'].map(function(k){ return '<option value="' + k + '"' + (p.pick === k ? ' selected' : '') + '>' + GR_LABEL[k] + '</option>'; }).join('') + '</select>';
+      var st = p.resultSent ? '<span class="muted" style="display:block">Sent: ' + GR_LABEL[p.resultSent] + ' · ' + when(p.resultSentAt) + (p.pick && p.pick !== p.resultSent ? ' · <b>' + GR_LABEL[p.pick] + ' not sent yet</b>' : '') + '</span>' : '';
+      return '<div class="trow"><span></span><span><b>' + esc(p.name || p.email) + '</b><span class="muted" style="display:block">' + esc(p.email) + '</span>' + st + '</span>' + sel + '</div>';
+    }).join('') : '<p class="empty">Nobody on the Group interview list yet.</p>';
+    $('#grActions').hidden = !GI.people.length;
+    grArm(false);
+  }
+  function grArm(on){
+    var n = grTodo().length, b = $('#grSend');
+    b.__armed = on;
+    b.textContent = !n ? 'Send' : on ? 'Tap again to email ' + n + (n === 1 ? ' person' : ' people') : 'Send (' + n + ')';
+  }
+  function grFill(t){
+    if (!t || $('#grEdit').contains(document.activeElement)) return;
+    $('#grPond').value = t.pondEmail || '';
+    Array.prototype.forEach.call(document.querySelectorAll('.grT'), function(d){
+      var k = d.getAttribute('data-k');
+      d.querySelector('input').value = t[k].subject; d.querySelector('textarea').value = t[k].body;
+    });
+  }
+  var giLoadPlain = giLoad;
+  giLoad = function(){ return giLoadPlain().then(function(){ grDraw(); grFill(GI.templates); }); };
+  $('#grList').addEventListener('change', function(e){
+    var id = e.target.getAttribute('data-gr'); if (!id) return;
+    var v = e.target.value;
+    GI.people.forEach(function(p){ if (p.id === id) p.pick = v; });
+    grDraw();
+    post('/api/staff/gi/result/pick', { id: id, pick: v }).then(function(d){ if (!d.ok) giLoad(); }).catch(function(){ $('#grOutMsg').textContent = 'That pick didn’t save. Check your connection.'; $('#grOut').hidden = false; });
+  });
+  $('#grRest').addEventListener('click', function(){
+    var ids = GI.people.filter(function(p){ return !p.pick; }).map(function(p){ return p.id; });
+    if (!ids.length) return;
+    post('/api/staff/gi/result/pick', { ids: ids, pick: 'sorry' }).then(giLoad);
+  });
+  $('#grSend').addEventListener('click', function(){
+    var todo = grTodo();
+    if (!todo.length) { $('#grOutMsg').textContent = 'Nothing to send. Pick an email for someone first.'; $('#grOut').hidden = false; return; }
+    if (!this.__armed) { grArm(true); return; }
+    var btn = this; btn.disabled = true;
+    var sent = 0, failed = [], i = 0;
+    function next(){
+      if (i >= todo.length) {
+        btn.disabled = false;
+        $('#grOutMsg').innerHTML = (sent ? '<span class="ok">Emailed ' + sent + (sent === 1 ? ' person' : ' people') + '.</span>' : '') + (failed.length ? '<div class="err">Didn’t send: ' + failed.map(function(f){ return esc(f.name || f.email) + ' (' + esc(f.error) + ')'; }).join(', ') + '. Tap Send to try them again.</div>' : '');
+        $('#grOut').hidden = false;
+        giLoad();
+        return;
+      }
+      var p = todo[i++];
+      btn.textContent = 'Sending ' + i + ' of ' + todo.length + '…';
+      post('/api/staff/gi/result/send', { id: p.id, again: !!p.resultSent }).then(function(d){
+        if (d.ok) sent++; else failed.push({ name: p.name, email: p.email, error: d.error || 'failed' });
+      }).catch(function(){ failed.push({ name: p.name, email: p.email, error: 'no connection' }); }).then(next);
+    }
+    next();
+  });
+  function grCollect(){
+    var b = { pondEmail: $('#grPond').value };
+    Array.prototype.forEach.call(document.querySelectorAll('.grT'), function(d){ b[d.getAttribute('data-k')] = { subject: d.querySelector('input').value, body: d.querySelector('textarea').value }; });
+    return b;
+  }
+  $('#grTpl').addEventListener('submit', function(e){
+    e.preventDefault();
+    post('/api/staff/gi/result/templates', grCollect()).then(function(d){
+      $('#grTplMsg').textContent = d.ok ? 'Saved.' : (d.error || 'Didn’t save.');
+      if (d.ok) { document.activeElement.blur(); giLoad(); }
+    }).catch(function(){ $('#grTplMsg').textContent = 'Didn’t save. Try again.'; });
+  });
+  $('#grTpl').addEventListener('click', function(e){
+    var k = e.target.getAttribute('data-test'); if (!k) return;
+    e.target.disabled = true;
+    post('/api/staff/gi/result/templates', grCollect()).then(function(d){
+      if (!d.ok) throw new Error(d.error || 'Didn’t save.');
+      return post('/api/staff/gi/result/test', { kind: k });
+    }).then(function(d){
+      $('#grTplMsg').textContent = d.ok ? 'Saved, and a test of “' + GR_LABEL[k] + '” went to ' + d.to + '.' : (d.error || 'Test didn’t send.');
+    }).catch(function(err){ $('#grTplMsg').textContent = (err && err.message) || 'Didn’t send. Try again.'; }).then(function(){ e.target.disabled = false; });
   });
   giLoad();
 
