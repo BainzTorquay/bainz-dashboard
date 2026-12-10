@@ -139,6 +139,17 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <div class="list" id="indList"></div>
   </section>
 
+  <section class="card" id="tsCard">
+    <h2>Staff t-shirts</h2>
+    <p class="muted" style="margin:0">Send this link to the team. Everyone adds their first name, surname, size and how many t-shirts they want in total. Fewer than 4 shifts a week = 2 free, 4 or more = 3 free; anything over that they pay for (around $20 each). Sending again with the same name replaces their answer.</p>
+    <div class="newlink"><code id="tsUrl"></code><div><a class="btn small" href="/tshirts" target="_blank" rel="noopener">Open the form</a> <button class="btn ghost small" type="button" id="tsCopy">Copy link</button> <span class="muted" id="tsCopied"></span></div></div>
+    <div class="row" id="tsSum"></div>
+    <div class="list" id="tsSizes"></div>
+    <div><button class="btn ghost small" type="button" id="tsCopyOrder">Copy the order list</button> <span class="muted" id="tsOrderCopied"></span></div>
+    <h2 style="margin-top:6px">Answers</h2>
+    <div class="list" id="tsList"></div>
+  </section>
+
   <section class="card" id="fcCard">
     <h2>Food safety certificate (DoFoodSafely)</h2>
     <p class="muted" style="margin:0">Enter their email and they get a link to the free DoFoodSafely course and a page to upload their certificate. They add their first name, surname, email and the certificate, and it goes straight into their folder in Bainz Staff Records. They have 5 days: they get a reminder on day 4, and hello@bainz.au is emailed the morning after the due day if it still isn’t in.</p>
@@ -303,6 +314,39 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       }).join('') : '<p class="empty">Nothing yet.</p>';
     });
   }
+
+  /* Staff t-shirts (11 Dec 2026) */
+  var TS = { list: [], sizes: [], price: 20 };
+  function tsLoad(){
+    fetch('/api/staff/tshirts').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+      if (!d) return; TS = d;
+      var L = d.list, shirts = 0, free = 0, extra = 0, by = {};
+      L.forEach(function(x){ shirts += x.total; free += x.free; extra += x.extra; by[x.size] = (by[x.size] || 0) + x.total; });
+      $('#tsSum').innerHTML = '<span class="pill wait">' + L.length + (L.length === 1 ? ' person' : ' people') + '</span> <span class="pill wait">' + shirts + ' t-shirts</span> <span class="pill ok">' + free + ' free</span> <span class="pill no">' + extra + ' paid extra (≈ $' + (extra * d.price) + ')</span>';
+      $('#tsSizes').innerHTML = L.length ? '<div class="item"><b>T-shirts per size</b><div class="muted">' + d.sizes.filter(function(z){ return by[z]; }).map(function(z){ return esc(z) + ': <b>' + by[z] + '</b>'; }).join(' · ') + '</div></div>' : '';
+      $('#tsList').innerHTML = L.length ? L.map(function(x){
+        var pay = x.extra ? '<span class="pill no">' + x.extra + ' extra to pay ≈ $' + (x.extra * d.price) + '</span>' : '<span class="pill ok">All free</span>';
+        return '<div class="item"><div class="row"><div><b>' + esc(x.firstName + ' ' + x.lastName) + '</b> · size <b>' + esc(x.size) + '</b> · <b>' + x.total + '</b> t-shirts<div class="muted">' + (x.shifts === '4plus' ? '4+ shifts a week (3 free)' : 'Fewer than 4 shifts a week (2 free)') + ' · ' + when(x.at) + '</div></div><div>' + pay + ' <button class="btn ghost small" data-tsrm="' + esc(x.id) + '">Remove</button></div></div></div>';
+      }).join('') : '<p class="empty">No answers yet.</p>';
+    });
+  }
+  $('#tsUrl').textContent = location.origin + '/tshirts';
+  $('#tsCopy').addEventListener('click', function(){ if (navigator.clipboard) navigator.clipboard.writeText($('#tsUrl').textContent).then(function(){ $('#tsCopied').textContent = 'Copied'; }); });
+  $('#tsCopyOrder').addEventListener('click', function(){
+    var by = {}, lines = [];
+    TS.list.forEach(function(x){ by[x.size] = (by[x.size] || 0) + x.total; });
+    lines.push('Bainz staff t-shirts');
+    TS.sizes.forEach(function(z){ if (by[z]) lines.push(z + ': ' + by[z]); });
+    lines.push('Total: ' + TS.list.reduce(function(a, x){ return a + x.total; }, 0), '');
+    TS.list.forEach(function(x){ lines.push(x.firstName + ' ' + x.lastName + ' - ' + x.size + ' x' + x.total + (x.extra ? ' (' + x.extra + ' extra to pay)' : '')); });
+    if (navigator.clipboard) navigator.clipboard.writeText(lines.join('\n')).then(function(){ $('#tsOrderCopied').textContent = 'Copied'; });
+  });
+  $('#tsList').addEventListener('click', function(e){
+    var id = e.target.getAttribute('data-tsrm'); if (!id) return;
+    if (e.target.getAttribute('data-sure') !== '1') { e.target.setAttribute('data-sure', '1'); e.target.textContent = 'Tap again to remove'; return; }
+    post('/api/staff/tshirts/remove', { id: id }).then(tsLoad);
+  });
+  tsLoad();
 
   /* Food safety certificate (3 Dec 2026) */
   function fcLoad(){

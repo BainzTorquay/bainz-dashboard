@@ -25,6 +25,7 @@ const files = {
   'foodcert.html': '<!-- EOF foodcert.html -->',
   'gi.html': '<!-- EOF gi.html -->',
   'artists.html': '<!-- EOF artists.html -->',
+  'tshirts.html': '<!-- EOF tshirts.html -->',
   'wrangler.toml': '# EOF wrangler.toml'
 };
 for (const [f, marker] of Object.entries(files)) {
@@ -52,7 +53,7 @@ try {
 } catch (e) { fail('vendor/pdf-lib.mjs: ' + e.message); }
 
 // page scripts parse
-for (const f of ['dashboard.html', 'roster.html', 'refunds.html', 'onboard.html', 'staff.html', 'hub.html', 'tfn.html', 'start.html', 'poster.html', 'kitchen.html', 'catering.html', 'catering-admin.html', 'induction.html', 'artists.html']) {
+for (const f of ['dashboard.html', 'roster.html', 'refunds.html', 'onboard.html', 'staff.html', 'hub.html', 'tfn.html', 'start.html', 'poster.html', 'kitchen.html', 'catering.html', 'catering-admin.html', 'induction.html', 'artists.html', 'tshirts.html']) {
   try {
     const html = readFileSync(f, 'utf8');
     const m = html.match(/<script>([\s\S]*)<\/script>/);

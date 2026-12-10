@@ -54,6 +54,7 @@ import indContent from './induction-content.js';
 import foodcertHtml from './foodcert.html';
 import giHtml from './gi.html';
 import artistsHtml from './artists.html';
+import tshirtsHtml from './tshirts.html';
 
 /* ----------------------------------------------------------------------------
    Provider adapters - THE PART YOU BUILD.
@@ -5050,6 +5051,14 @@ async function obStaffRoute(env, request, url, path, manager) {
       return json({ people });
     } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
   }
+  /* Staff t-shirts (11 Dec 2026): owner and manager */
+  if (path === '/api/staff/tshirts' && request.method === 'GET') return json({ list: (await env.TOKENS.get('ts:list', 'json')) || [], price: TS_PRICE, sizes: TS_SIZES });
+  if (path === '/api/staff/tshirts/remove' && request.method === 'POST') {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    const list = ((await env.TOKENS.get('ts:list', 'json')) || []).filter((x) => x.id !== String(b.id || ''));
+    await env.TOKENS.put('ts:list', JSON.stringify(list));
+    return json({ ok: true });
+  }
   /* Group interview invites (3 Dec 2026): owner and manager */
   if (path === '/api/staff/gi' && request.method === 'GET') return json(await giStatus(env));
   if (path.startsWith('/api/staff/gi/') && request.method === 'POST') {
@@ -5299,6 +5308,41 @@ function artLink(v, insta) {
   if (insta && !/^https?:\/\//i.test(v) && !/instagram\.com/i.test(v)) return 'https://instagram.com/' + v.replace(/^@/, '').replace(/\/+$/, '');
   return /^https?:\/\//i.test(v) ? v : 'https://' + v;
 }
+/* ================= Staff t-shirts (11 Dec 2026) =================
+   Owner request: staff tell us their name, size and how many t-shirts in total.
+   Fewer than 4 shifts a week = 2 free, 4+ shifts = 3 free; extras are paid by
+   the staff member (around $20 each). One answer per name (sending again
+   replaces it). Stored in KV ts:list; card on /staff. */
+const TS_SIZES = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'];
+const TS_PRICE = 20;
+async function tsRoute(env, request, path) {
+  if (path === '/tshirts') return htmlResponse(tshirtsHtml);
+  if (request.method !== 'POST') return json({ error: 'not found' }, 404);
+  let b = {};
+  try { b = await request.json(); } catch (e) { return json({ ok: false, error: 'Something went wrong. Try again.' }, 400); }
+  const s = (v, n) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, n);
+  const firstName = s(b.firstName, 40), lastName = s(b.lastName, 40), size = s(b.size, 4);
+  const shifts = b.shifts === '4plus' ? '4plus' : b.shifts === 'under4' ? 'under4' : '';
+  const total = Math.floor(Number(b.total));
+  if (!firstName || !lastName) return json({ ok: false, error: 'Add your first name and surname.' }, 400);
+  if (TS_SIZES.indexOf(size) < 0) return json({ ok: false, error: 'Pick your size.' }, 400);
+  if (!shifts) return json({ ok: false, error: 'Tell us how many shifts you usually work.' }, 400);
+  const free = shifts === '4plus' ? 3 : 2;
+  if (!(total >= free && total <= 10)) return json({ ok: false, error: 'Choose between ' + free + ' and 10 t-shirts.' }, 400);
+  const extra = total - free;
+  if (extra && !b.agree) return json({ ok: false, error: 'Tick the box to say you’ll pay for the extra t-shirts.' }, 400);
+  const ip = request.headers.get('CF-Connecting-IP') || 'x';
+  const rl = parseInt((await env.TOKENS.get('tsrl:' + ip)) || '0', 10);
+  if (rl >= 40) return json({ ok: false, error: 'Lots of answers from here already. Try again in an hour.' }, 429);
+  await env.TOKENS.put('tsrl:' + ip, String(rl + 1), { expirationTtl: 3600 });
+  const key = (firstName + ' ' + lastName).toLowerCase();
+  const list = ((await env.TOKENS.get('ts:list', 'json')) || []).filter((x) => (x.firstName + ' ' + x.lastName).toLowerCase() !== key);
+  list.push({ id: obCode().slice(0, 12), firstName, lastName, size, shifts, free, total, extra, at: new Date().toISOString() });
+  list.sort((x, y) => (x.firstName + x.lastName).localeCompare(y.firstName + y.lastName));
+  await env.TOKENS.put('ts:list', JSON.stringify(list.slice(0, 200)));
+  return json({ ok: true });
+}
+
 async function artRoute(env, request, path) {
   if (path === '/artists') return htmlResponse(artistsHtml);
   if (request.method !== 'POST') return json({ error: 'not found' }, 404);
@@ -6094,6 +6138,8 @@ export default {
     /* Catering (6 Nov 2026): public inquiry form + each customer's own order link. */
     /* Local artists (7 Dec 2026): public expression of interest form. */
     if (path === '/artists' || path === '/api/artists') return artRoute(env, request, path);
+    /* Staff t-shirt sizes (11 Dec 2026): public form, anyone with the link. */
+    if (path === '/tshirts' || path === '/api/tshirts') return tsRoute(env, request, path);
     if (path === '/catering' || path.startsWith('/catering/') || path === '/api/catering/inquiry' || path.startsWith('/api/catering/o/')) return catPublicRoute(env, request, url, path);
     const tfnM = /^\/(api\/)?tfn\/([A-Za-z0-9_-]{16,40})$/.exec(path);
     if (tfnM) {
