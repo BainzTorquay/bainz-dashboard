@@ -5314,7 +5314,7 @@ function artLink(v, insta) {
    the staff member (around $20 each). Owner 11 Dec 2026: no shift question,
    the page just states the rule; staff give their total. One answer per name (sending again
    replaces it). Stored in KV ts:list; card on /staff. */
-const TS_SIZES = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'];
+const TS_SIZES = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL'];   /* match the supplier's size chart (public/tshirt-sizes.jpg) */
 const TS_PRICE = 20;
 async function tsRoute(env, request, path) {
   if (path === '/tshirts') return htmlResponse(tshirtsHtml);

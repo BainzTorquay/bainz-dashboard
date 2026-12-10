@@ -51,6 +51,8 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
 .choice:has(input:checked){border-color:var(--brand);background:var(--blush)}
 .f.bad .choice{border-color:var(--err)}
 .sizes{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.chart{margin:16px 0 0;background:#fff;border:1.5px solid var(--line);border-radius:var(--r);padding:10px;display:grid;gap:6px}
+.chart img{width:100%;height:auto;display:block;border-radius:6px}
 .sizes label{position:relative;display:grid;place-items:center;min-height:50px;border:1.5px solid var(--line);border-radius:var(--r);background:var(--field);font-weight:700;cursor:pointer}
 .sizes input{position:absolute;opacity:0;inset:0;cursor:pointer}
 .sizes label:has(input:checked){background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
@@ -97,6 +99,7 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
         <div class="sizes" role="radiogroup" aria-label="T-shirt size" id="sizes"></div>
         <span class="msg">Pick your size</span>
       </div>
+      <figure class="chart"><a href="/tshirt-sizes.jpg" target="_blank" rel="noopener"><img src="/tshirt-sizes.jpg" alt="Size chart. Body width / length in cm: XS 45.5 / 63.5, S 48 / 64.5, M 50.5 / 65.5, L 53 / 66.5, XL 55.5 / 67.5, 2XL 58 / 68.5, 3XL 60.5 / 69.5" loading="lazy" width="1178" height="1032"></a><figcaption class="hint">Tap the chart to make it bigger. Width is measured across the chest, armpit to armpit. Lay a t-shirt you like flat and compare.</figcaption></figure>
     </div>
 
     <div class="block">
@@ -117,7 +120,7 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
 </div>
 <script>
 (function(){
-  var SIZES = ['XS','S','M','L','XL','2XL','3XL','4XL'];
+  var SIZES = ['XS','S','M','L','XL','2XL','3XL'];
   var PRICE = 20;
   var $ = function(s){ return document.querySelector(s); };
   $('#sizes').innerHTML = SIZES.map(function(s){ return '<label><input type="radio" name="size" value="'+s+'">'+s+'</label>'; }).join('');
