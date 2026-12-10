@@ -100,23 +100,12 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
     </div>
 
     <div class="block">
-      <h2 class="group">How often you work</h2>
-      <div class="f" id="fShifts">
-        <span class="hint" style="margin-bottom:4px">On a regular week, how many shifts do you usually work?</span>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="shifts" value="under4"><span><b>Fewer than 4 shifts a week</b><small>You get 2 t-shirts free</small></span></label>
-          <label class="choice"><input type="radio" name="shifts" value="4plus"><span><b>4 or more shifts a week</b><small>You get 3 t-shirts free</small></span></label>
-        </div>
-        <span class="msg">Choose one</span>
-      </div>
-    </div>
-
-    <div class="block" id="howMany" hidden>
-      <h2 class="group">How many t-shirts in total?</h2>
+      <h2 class="group">How many t-shirts?</h2>
       <div class="fields">
+        <div class="note">If you usually work <b>fewer than 4 shifts a week</b>, you get <b>2 t-shirts</b> free.<br>If you usually work <b>4 or more shifts a week</b>, you get <b>3 t-shirts</b> free.<br>Anything on top of that is <b>around $20 per t-shirt</b>, paid by you.</div>
+        <span class="hint">How many t-shirts would you like in total?</span>
         <div class="stepper"><button type="button" id="minus" aria-label="One less">−</button><output id="total" aria-live="polite">2</output><button type="button" id="plus" aria-label="One more">+</button></div>
-        <div class="note" id="costNote"></div>
-        <div class="f" id="fPay" hidden><label class="tick"><input type="checkbox" id="pay"><span id="payText">I understand I’ll pay for the extra t-shirts (around $20 each).</span></label><span class="msg">Tick this to order extra t-shirts</span></div>
+        <div class="f" id="fPay" hidden><label class="tick"><input type="checkbox" id="pay"><span>I understand that any t-shirts on top of my free ones are around $20 each, paid by me.</span></label><span class="msg">Tick this to order more than 2</span></div>
       </div>
     </div>
 
@@ -132,40 +121,31 @@ input:focus,button:focus-visible,a:focus-visible,.drop:focus-within{outline:2px 
   var PRICE = 20;
   var $ = function(s){ return document.querySelector(s); };
   $('#sizes').innerHTML = SIZES.map(function(s){ return '<label><input type="radio" name="size" value="'+s+'">'+s+'</label>'; }).join('');
-  var total = 0;
-  function free(){ var c = document.querySelector('input[name=shifts]:checked'); return !c ? 0 : c.value === '4plus' ? 3 : 2; }
+  var total = 2;
   function setBad(id, bad){ $(id).classList.toggle('bad', !!bad); }
   function draw(){
-    var f = free(); if (!f) return;
-    $('#howMany').hidden = false;
-    if (total < f) total = f;
     $('#total').textContent = total;
-    $('#minus').disabled = total <= f; $('#plus').disabled = total >= 10;
-    var extra = total - f;
-    if (!extra) $('#costNote').innerHTML = 'Your <b>' + f + '</b> t-shirts are free. Want more? Tap + (extra ones are around $' + PRICE + ' each, paid by you).';
-    else $('#costNote').innerHTML = '<b>' + f + '</b> free + <b>' + extra + '</b> extra. You’ll pay for the extra ' + (extra === 1 ? 'one' : extra) + ': around <b>$' + (extra * PRICE) + '</b>.';
-    $('#fPay').hidden = !extra;
-    if (!extra) { $('#pay').checked = false; setBad('#fPay', false); }
-    $('#payText').textContent = 'I understand I’ll pay for my ' + extra + ' extra t-shirt' + (extra === 1 ? '' : 's') + ' (around $' + (extra * PRICE) + ').';
+    $('#minus').disabled = total <= 1; $('#plus').disabled = total >= 10;
+    $('#fPay').hidden = total <= 2;
+    if (total <= 2) { $('#pay').checked = false; setBad('#fPay', false); }
   }
-  Array.prototype.forEach.call(document.querySelectorAll('input[name=shifts]'), function(r){ r.addEventListener('change', function(){ setBad('#fShifts', false); total = free(); draw(); }); });
   Array.prototype.forEach.call(document.querySelectorAll('input[name=size]'), function(r){ r.addEventListener('change', function(){ setBad('#fSize', false); }); });
-  $('#minus').addEventListener('click', function(){ if (total > free()) { total--; draw(); } });
+  $('#minus').addEventListener('click', function(){ if (total > 1) { total--; draw(); } });
   $('#plus').addEventListener('click', function(){ if (total < 10) { total++; draw(); } });
   $('#pay').addEventListener('change', function(){ setBad('#fPay', false); });
+  draw();
   $('#form').addEventListener('submit', function(e){
     e.preventDefault();
     var fn = $('#firstName').value.trim(), ln = $('#lastName').value.trim();
-    var sz = document.querySelector('input[name=size]:checked'), sh = document.querySelector('input[name=shifts]:checked');
-    var extra = sh ? total - free() : 0;
-    setBad('#fFirst', !fn); setBad('#fLast', !ln); setBad('#fSize', !sz); setBad('#fShifts', !sh);
-    setBad('#fPay', extra > 0 && !$('#pay').checked);
+    var sz = document.querySelector('input[name=size]:checked');
+    setBad('#fFirst', !fn); setBad('#fLast', !ln); setBad('#fSize', !sz);
+    setBad('#fPay', total > 2 && !$('#pay').checked);
     var first = document.querySelector('.f.bad'); if (first) { first.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     $('#send').disabled = true; $('#send').textContent = 'Sending…'; $('#sendMsg').hidden = true;
-    fetch('/api/tshirts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firstName: fn, lastName: ln, size: sz.value, shifts: sh.value, total: total, agree: $('#pay').checked }) })
+    fetch('/api/tshirts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ firstName: fn, lastName: ln, size: sz.value, total: total, agree: $('#pay').checked }) })
       .then(function(r){ return r.json(); }).then(function(d){
         if (!d.ok) throw new Error(d.error || 'That didn’t save. Try again.');
-        $('#doneText').textContent = 'Got it, ' + fn + ': ' + total + ' t-shirt' + (total === 1 ? '' : 's') + ' in size ' + sz.value + (extra ? ' (' + extra + ' extra, around $' + (extra * PRICE) + ' to pay).' : '.');
+        $('#doneText').textContent = 'Got it, ' + fn + ': ' + total + ' t-shirt' + (total === 1 ? '' : 's') + ' in size ' + sz.value + '.' + (total > 2 ? ' Any on top of your free ones are around $' + PRICE + ' each.' : '');
         $('#form').hidden = true; $('#done').hidden = false; window.scrollTo(0, 0);
       }).catch(function(err){
         $('#send').disabled = false; $('#send').textContent = 'Send my size';

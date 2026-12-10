@@ -5311,7 +5311,8 @@ function artLink(v, insta) {
 /* ================= Staff t-shirts (11 Dec 2026) =================
    Owner request: staff tell us their name, size and how many t-shirts in total.
    Fewer than 4 shifts a week = 2 free, 4+ shifts = 3 free; extras are paid by
-   the staff member (around $20 each). One answer per name (sending again
+   the staff member (around $20 each). Owner 11 Dec 2026: no shift question,
+   the page just states the rule; staff give their total. One answer per name (sending again
    replaces it). Stored in KV ts:list; card on /staff. */
 const TS_SIZES = ['XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL'];
 const TS_PRICE = 20;
@@ -5322,22 +5323,18 @@ async function tsRoute(env, request, path) {
   try { b = await request.json(); } catch (e) { return json({ ok: false, error: 'Something went wrong. Try again.' }, 400); }
   const s = (v, n) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, n);
   const firstName = s(b.firstName, 40), lastName = s(b.lastName, 40), size = s(b.size, 4);
-  const shifts = b.shifts === '4plus' ? '4plus' : b.shifts === 'under4' ? 'under4' : '';
   const total = Math.floor(Number(b.total));
   if (!firstName || !lastName) return json({ ok: false, error: 'Add your first name and surname.' }, 400);
   if (TS_SIZES.indexOf(size) < 0) return json({ ok: false, error: 'Pick your size.' }, 400);
-  if (!shifts) return json({ ok: false, error: 'Tell us how many shifts you usually work.' }, 400);
-  const free = shifts === '4plus' ? 3 : 2;
-  if (!(total >= free && total <= 10)) return json({ ok: false, error: 'Choose between ' + free + ' and 10 t-shirts.' }, 400);
-  const extra = total - free;
-  if (extra && !b.agree) return json({ ok: false, error: 'Tick the box to say you’ll pay for the extra t-shirts.' }, 400);
+  if (!(total >= 1 && total <= 10)) return json({ ok: false, error: 'Choose between 1 and 10 t-shirts.' }, 400);
+  if (total > 2 && !b.agree) return json({ ok: false, error: 'Tick the box to say you understand extra t-shirts are around $20 each.' }, 400);
   const ip = request.headers.get('CF-Connecting-IP') || 'x';
   const rl = parseInt((await env.TOKENS.get('tsrl:' + ip)) || '0', 10);
   if (rl >= 40) return json({ ok: false, error: 'Lots of answers from here already. Try again in an hour.' }, 429);
   await env.TOKENS.put('tsrl:' + ip, String(rl + 1), { expirationTtl: 3600 });
   const key = (firstName + ' ' + lastName).toLowerCase();
   const list = ((await env.TOKENS.get('ts:list', 'json')) || []).filter((x) => (x.firstName + ' ' + x.lastName).toLowerCase() !== key);
-  list.push({ id: obCode().slice(0, 12), firstName, lastName, size, shifts, free, total, extra, at: new Date().toISOString() });
+  list.push({ id: obCode().slice(0, 12), firstName, lastName, size, total, at: new Date().toISOString() });
   list.sort((x, y) => (x.firstName + x.lastName).localeCompare(y.firstName + y.lastName));
   await env.TOKENS.put('ts:list', JSON.stringify(list.slice(0, 200)));
   return json({ ok: true });
