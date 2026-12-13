@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>Bainz Tax File Number</title>
+<title>Bainz Tax File Number and Super</title>
 <style>
 /* Layout: one short column, brand header, the TFN declaration, sign, send. Single brand look. */
 @font-face{font-family:"Kilimanjaro Caps";src:url(/brand/kili-caps.woff2) format("woff2");font-display:swap}
@@ -54,8 +54,9 @@ canvas#sig{width:100%;height:150px;background:var(--field);border:1.5px solid va
   <div id="gate" hidden><h1 id="gateTitle"></h1><p class="lead" id="gateText"></p></div>
   <form id="form" novalidate class="wrap" style="gap:16px">
     <div><h1 id="hello">Your tax file number</h1>
-    <p class="lead">Now your tax file number has arrived, fill this in and sign. It takes 2 minutes and goes straight to Bainz payroll.</p></div>
+    <p class="lead" id="leadText">Now your tax file number has arrived, fill this in and sign. It takes 2 minutes and goes straight to Bainz payroll.</p></div>
 
+    <div id="tfnPart" class="wrap" style="gap:16px">
     <div class="f"><label class="l" for="tfn">Tax file number</label><input type="text" id="tfn" class="mono" inputmode="numeric" maxlength="11" placeholder="123 456 789" autocomplete="off"><span class="msg">That isn't a valid tax file number. Check the 9 digits.</span><span class="hint">It's on the letter from the ATO, or in myGov under ATO.</span></div>
 
     <h2>Residency for tax</h2>
@@ -82,6 +83,24 @@ canvas#sig{width:100%;height:150px;background:var(--field);border:1.5px solid va
       <p class="group-msg">Choose yes or no</p>
     </div>
 
+    </div>
+
+    <div id="superPart" class="wrap" style="gap:16px" hidden>
+      <h2 id="superHead">Your super fund</h2>
+      <div class="choices" id="superNow" hidden>
+        <label class="choice"><input type="radio" name="superNow" value="yes"><span><b>I have my super fund now</b></span></label>
+        <label class="choice"><input type="radio" name="superNow" value="no"><span><b>Not yet, I'll send it within 14 days</b><small>We'll email you the same link to send it later.</small></span></label>
+        <p class="group-msg">Choose one</p>
+      </div>
+      <div id="superFields" class="wrap" style="gap:16px">
+        <details class="explain"><summary>How do I open a super account?</summary><p>Open one on any fund's website. It's free and takes about 10 minutes, and you'll need your tax file number. Hostplus is the industry fund for hospitality; AustralianSuper and Aware Super are other big ones. Your fund's app or welcome email shows your member number and the fund's USI.</p></details>
+        <div class="f" id="fundNameF"><label class="l" for="fundName">Fund name</label><input type="text" id="fundName" placeholder="e.g. Hostplus"><span class="msg">Enter your fund's name</span></div>
+        <div class="f" id="usiF"><label class="l" for="usi">Fund USI</label><input type="text" id="usi" class="mono" autocomplete="off"><span class="msg">That doesn't look like a USI. It's 3 letters, 4 numbers and 2 letters (like HOS0100AU), or 14 numbers.</span><span class="hint">Search your fund's name plus "USI", or check your member statement.</span></div>
+        <div class="f" id="memberF"><label class="l" for="memberNo">Member number</label><input type="text" id="memberNo" class="mono" autocomplete="off"><span class="msg">Enter your member number</span></div>
+      </div>
+    </div>
+
+    <div id="signPart" class="wrap" style="gap:16px">
     <div class="choices" id="decl">
       <label class="choice"><input type="checkbox" name="decl" value="yes"><span><b>I declare that the information I've given is true and correct</b><small>This is your tax file number declaration. Giving false or misleading information is a serious offence.</small></span></label>
       <p class="group-msg">Tick to continue</p>
@@ -92,6 +111,7 @@ canvas#sig{width:100%;height:150px;background:var(--field);border:1.5px solid va
       <div class="sig-row"><span id="sigDate"></span><button type="button" class="linkbtn" id="sigClear">Clear</button></div>
       <span class="msg">Sign above</span>
     </div>
+    </div>
     <p class="sendmsg" id="sendMsg" hidden></p>
     <button class="btn" type="submit" id="go">Send to Bainz</button>
   </form>
@@ -100,12 +120,26 @@ canvas#sig{width:100%;height:150px;background:var(--field);border:1.5px solid va
 <script>
 (function(){
   var $ = function(s){ return document.querySelector(s); };
-  var BOOT = /*__BOOT__*/null || { state:'open', firstName:'' };
+  var BOOT = /*__BOOT__*/null || { state:'open', firstName:'', needTfn:true, needSuper:false };
+  var NEED_TFN = BOOT.needTfn !== false, NEED_SUPER = !!BOOT.needSuper;
   var code = (location.pathname.match(/\/tfn\/([A-Za-z0-9_-]+)/)||[])[1] || '';
   function gate(t, x){ $('#gate').hidden=false; $('#form').hidden=true; $('#gateTitle').textContent=t; $('#gateText').textContent=x; window.scrollTo({top:0}); }
   if (BOOT.state === 'expired') { gate('This link has expired', 'Ask Linda for a new one at hello@bainz.au.'); return; }
-  if (BOOT.state === 'done') { gate('Already sent', 'Your tax file number declaration is already with Bainz. Thanks!'); return; }
-  if (BOOT.firstName) $('#hello').textContent = 'Your tax file number, ' + BOOT.firstName;
+  if (BOOT.state === 'done') { gate('Already sent', 'Your details are already with Bainz. Thanks!'); return; }
+  var nm = BOOT.firstName ? ', ' + BOOT.firstName : '';
+  $('#tfnPart').hidden = !NEED_TFN; $('#signPart').hidden = !NEED_TFN; $('#superPart').hidden = !NEED_SUPER;
+  if (NEED_TFN && NEED_SUPER) {
+    $('#hello').textContent = 'Your tax file number and super' + nm;
+    $('#leadText').textContent = 'Now your tax file number has arrived, fill this in and sign. If you have your super fund too, add it below. It takes 2 minutes and goes straight to Bainz payroll.';
+    $('#superNow').hidden = false; $('#superFields').hidden = true;
+  } else if (NEED_SUPER) {
+    $('#hello').textContent = 'Your super fund' + nm;
+    $('#leadText').textContent = 'Send us your super fund details. It takes 2 minutes and goes straight to Bainz payroll.';
+    $('#superHead').hidden = true;
+  } else $('#hello').textContent = 'Your tax file number' + nm;
+  function superNow(){ return NEED_SUPER && (!NEED_TFN || radio('superNow') === 'yes'); }
+  document.querySelectorAll('input[name="superNow"]').forEach(function(r){ r.addEventListener('change', function(){ $('#superFields').hidden = !superNow(); }); });
+  ['fundName','usi','memberNo'].forEach(function(id){ $('#'+id).addEventListener('input', function(){ $('#'+id).closest('.f').classList.remove('bad'); }); });
   ([['AR','Argentina'],['AT','Austria'],['BE','Belgium'],['BR','Brazil'],['CA','Canada'],['CL','Chile'],['CN','China'],['CY','Cyprus'],['CZ','Czech Republic'],['DK','Denmark'],['EC','Ecuador'],['EE','Estonia'],['FI','Finland'],['FR','France'],['DE','Germany'],['GR','Greece'],['HK','Hong Kong'],['HU','Hungary'],['IS','Iceland'],['IN','India'],['ID','Indonesia'],['IE','Ireland'],['IL','Israel'],['IT','Italy'],['JP','Japan'],['KR','Korea, South'],['LV','Latvia'],['LT','Lithuania'],['LU','Luxembourg'],['MY','Malaysia'],['MT','Malta'],['MN','Mongolia'],['NL','Netherlands'],['NO','Norway'],['PE','Peru'],['PH','Philippines'],['PL','Poland'],['PT','Portugal'],['SM','San Marino'],['SG','Singapore'],['SK','Slovakia'],['SI','Slovenia'],['ES','Spain'],['SE','Sweden'],['CH','Switzerland'],['TW','Taiwan'],['TH','Thailand'],['TR','Turkey'],['GB','United Kingdom'],['US','United States'],['UY','Uruguay'],['VN','Vietnam']]).forEach(function(c){ var o=document.createElement('option'); o.value=c[0]; o.textContent=c[1]; $('#country').appendChild(o); });
   function radio(n){ var r=document.querySelector('input[name="'+n+'"]:checked'); return r?r.value:''; }
   function digits(s){ return String(s||'').replace(/\D/g,''); }
@@ -135,19 +169,29 @@ canvas#sig{width:100%;height:150px;background:var(--field);border:1.5px solid va
   $('#form').addEventListener('submit', function(e){
     e.preventDefault(); if (sending) return;
     var ok = true;
-    if (!tfnValid($('#tfn').value)) { $('#tfn').closest('.f').classList.add('bad'); ok=false; }
-    ['residency','tft','loans','decl'].forEach(function(g){ if(!group(g)) ok=false; });
-    if (radio('residency')==='WORKINGHOLIDAYMAKER' && !$('#country').value) { $('#countryField').classList.add('bad'); ok=false; }
-    if (!signed) { $('#sigBox').classList.add('bad'); ok=false; }
+    if (NEED_TFN) {
+      if (!tfnValid($('#tfn').value)) { $('#tfn').closest('.f').classList.add('bad'); ok=false; }
+      ['residency','tft','loans','decl'].forEach(function(g){ if(!group(g)) ok=false; });
+      if (radio('residency')==='WORKINGHOLIDAYMAKER' && !$('#country').value) { $('#countryField').classList.add('bad'); ok=false; }
+      if (!signed) { $('#sigBox').classList.add('bad'); ok=false; }
+    }
+    if (NEED_SUPER && NEED_TFN && !group('superNow')) ok=false;
+    var usi = $('#usi').value.replace(/\s/g,'').toUpperCase();
+    if (superNow()) {
+      if (!$('#fundName').value.trim()) { $('#fundNameF').classList.add('bad'); ok=false; }
+      if (!/^([A-Z]{3}\d{4}[A-Z]{2}|\d{14})$/.test(usi)) { $('#usiF').classList.add('bad'); ok=false; }
+      if (!$('#memberNo').value.trim()) { $('#memberF').classList.add('bad'); ok=false; }
+    }
     var m = $('#sendMsg');
     if (!ok) { m.textContent='A few things need fixing. They’re marked in red.'; m.hidden=false; var b=document.querySelector('.bad,.group-bad'); if(b) b.scrollIntoView({block:'center',behavior:'smooth'}); return; }
     m.hidden = true; sending = true; $('#go').disabled = true; $('#go').textContent = 'Sending…';
-    var data = { tfn: digits($('#tfn').value), residency: radio('residency'), countryOfResidence: radio('residency')==='WORKINGHOLIDAYMAKER' ? $('#country').value : '',
-      claimTaxFreeThreshold: radio('tft')==='yes', studyTrainingLoan: radio('loans')==='yes', declared: true };
+    var data = NEED_TFN ? { tfn: digits($('#tfn').value), residency: radio('residency'), countryOfResidence: radio('residency')==='WORKINGHOLIDAYMAKER' ? $('#country').value : '',
+      claimTaxFreeThreshold: radio('tft')==='yes', studyTrainingLoan: radio('loans')==='yes', declared: true } : {};
+    if (NEED_SUPER) data.super = superNow() ? { fundName: $('#fundName').value.trim(), usi: usi, memberNumber: $('#memberNo').value.trim() } : { later: true };
     cv.toBlob(function(sig){
       var fd = new FormData(); fd.append('data', JSON.stringify(data)); if (sig) fd.append('signature', sig, 'signature.png');
       fetch('/api/tfn/' + code, { method:'POST', body: fd }).then(function(r){ return r.json().then(function(b){ return {r:r,b:b}; }); }).then(function(x){
-        if (x.r.ok && x.b.ok) { gate('Thanks, all done', 'Your tax file number declaration is with Bainz.'); return; }
+        if (x.r.ok && x.b.ok) { gate('Thanks, all done', x.b.superLater ? 'Your tax file number is with Bainz. Remember to open a super account and send us your fund details within 14 days, using the same link (we\u2019ve emailed it to you again).' : 'Your details are with Bainz.'); return; }
         m.textContent = x.b.error || 'That didn’t send. Try again.'; m.hidden = false;
       }).catch(function(){ m.textContent = 'That didn’t send. Check your connection and try again.'; m.hidden = false; })
         .then(function(){ sending=false; $('#go').disabled=false; $('#go').textContent='Send to Bainz'; });

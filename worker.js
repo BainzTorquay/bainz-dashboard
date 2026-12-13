@@ -3749,73 +3749,159 @@ function obTaxDecl(t, tfn) {
   return { tax, incomeType: whm ? 'WORKINGHOLIDAYMAKER' : 'SALARYANDWAGES', country: whm ? t.countryOfResidence : '' };
 }
 
-/* The later TFN declaration (/tfn/<code>) for someone who had applied for one */
+/* Follow-up emails for a missing TFN and/or super fund (13 Dec 2026) */
+function obFollowSubject(needTfn, needSuper) {
+  return needTfn && needSuper ? 'Bainz: send your tax file number and super fund when you have them'
+    : needTfn ? 'Bainz: add your tax file number when it arrives' : 'Bainz: send us your super fund details';
+}
+function obFollowEmail(firstName, link, needTfn, needSuper, kind) {
+  const btn = needTfn && needSuper ? 'Add my tax file number and super' : needTfn ? 'Add my tax file number' : 'Add my super fund';
+  let body = '';
+  if (kind === 'start') {
+    body = '<p>Thanks for sending your new starter form.</p>'
+      + (needTfn ? '<p><b>Tax file number:</b> as soon as it arrives from the ATO, open the link below and fill in your tax file number declaration. It takes 2 minutes. Please do it <b>within 28 days of starting</b>. Until we have your number, tax law means we have to take tax at the top rate from your pay.</p>' : '')
+      + (needSuper ? '<p><b>Super:</b> ' + (needTfn ? 'once you have your tax file number, ' : '') + 'open a super account (free, about 10 minutes on the fund’s website; Hostplus is the industry fund for hospitality) and send us your fund name, USI and member number with the same link, <b>within 14 days</b>' + (needTfn ? ' of getting your tax file number' : '') + '.</p>' : '');
+  } else if (kind === 'super14') {
+    body = '<p>Thanks for sending your tax file number. Now please open a super account (free, about 10 minutes on the fund’s website; Hostplus is the industry fund for hospitality) and send us your fund details <b>within 14 days</b>, using the same link.</p>';
+  } else {
+    body = needTfn
+      ? '<p>It’s been 28 days since you started and we haven’t received your tax file number yet. Until we have it, tax law means we have to take tax at the top rate from your pay. If it has arrived, please send it now.</p>' + (needSuper ? '<p>Remember to send your super fund details too, within 14 days of getting your tax file number.</p>' : '')
+      : '<p>Your 14 days to send us your super fund details are up and we haven’t received them yet. Please open a super account if you haven’t already and send us the details now. It takes 2 minutes.</p>';
+  }
+  return '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
+    + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
+    + '<p>Hi ' + obEsc(firstName || '') + ',</p>' + body
+    + '<p style="margin:24px 0"><a href="' + link + '" style="background:#6B1A1A;color:#FDF7EE;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">' + btn + '</a></p>'
+    + '<p style="font-size:13px">Or copy this link: ' + link + '<br>Keep this email. The link is just for you.</p>'
+    + (kind === 'reminder' ? '<p>Still waiting on something? Just let Linda know.</p>' : '')
+    + '<p>Thanks!<br>Linda<br>Bainz · 4 Baines Crescent, Torquay</p></div>';
+}
+
+/* The later TFN declaration (/tfn/<code>) for someone who had applied for one.
+   13 Dec 2026: the same link also takes the super fund of an under 18 who had
+   none yet. Old links (before this) have no needTfn/needSuper: TFN only. */
 async function obTfnSubmit(env, request, code) {
   const link = await env.TOKENS.get('tfnlink:' + code, 'json');
   if (!link) return json({ ok: false, error: 'This link has expired. Ask Linda for a new one.' }, 410);
   if (link.status === 'done') return json({ ok: false, error: 'This has already been sent. Ask Linda if something needs changing.' }, 409);
+  const needTfn = link.needTfn !== false, needSuper = !!link.needSuper;
   let form; try { form = await request.formData(); } catch (e) { return json({ ok: false, error: 'The form did not arrive in one piece. Try again.' }, 400); }
   let t; try { t = JSON.parse(String(form.get('data') || '')); } catch (e) { return json({ ok: false, error: 'The form did not arrive in one piece. Try again.' }, 400); }
   const bad = [];
-  if (!obTfnValid(t.tfn)) bad.push('tax file number');
-  if (!['AUSTRALIANRESIDENT', 'FOREIGNRESIDENT', 'WORKINGHOLIDAYMAKER'].includes(t.residency)) bad.push('residency');
-  if (t.residency === 'WORKINGHOLIDAYMAKER' && !/^[A-Z]{2}$/.test(t.countryOfResidence || '')) bad.push('passport country');
-  if (typeof t.claimTaxFreeThreshold !== 'boolean' || typeof t.studyTrainingLoan !== 'boolean') bad.push('tax questions');
-  if (!t.declared) bad.push('declaration');
+  if (needTfn) {
+    if (!obTfnValid(t.tfn)) bad.push('tax file number');
+    if (!['AUSTRALIANRESIDENT', 'FOREIGNRESIDENT', 'WORKINGHOLIDAYMAKER'].includes(t.residency)) bad.push('residency');
+    if (t.residency === 'WORKINGHOLIDAYMAKER' && !/^[A-Z]{2}$/.test(t.countryOfResidence || '')) bad.push('passport country');
+    if (typeof t.claimTaxFreeThreshold !== 'boolean' || typeof t.studyTrainingLoan !== 'boolean') bad.push('tax questions');
+    if (!t.declared) bad.push('declaration');
+  }
+  const su = t.super || {};
+  /* With both outstanding they may send the TFN now and the super later (14 days) */
+  const superLater = needSuper && needTfn && su.later === true;
+  const superNow = needSuper && !superLater;
+  if (superNow) {
+    su.usi = String(su.usi || '').replace(/\s/g, '').toUpperCase();
+    su.fundName = String(su.fundName || '').trim().slice(0, 120);
+    su.memberNumber = String(su.memberNumber || '').trim().slice(0, 40);
+    if (!su.fundName || !OB_USI.test(su.usi) || !su.memberNumber) bad.push('super fund details');
+  }
   if (bad.length) return json({ ok: false, error: 'Please check: ' + bad.join(', ') + '.' }, 400);
+  if (superNow) {
+    const f = await obUsiLookup(env, su.usi);
+    if (f && !f.found) return json({ ok: false, error: 'We couldn’t find super fund USI ' + su.usi + ' in the national list of funds. Check it on your fund’s website or member statement.' }, 400);
+    if (f && f.found) su.productName = f.name;
+  }
   const at = new Date();
   const res = { xero: false, drive: false, xeroError: '', driveError: '' };
-  const m = obTaxDecl(t, t.tfn);
+  const notes = [];
+  const m = needTfn ? obTaxDecl(t, t.tfn) : null;
   if (link.employeeId) {
     try {
       const x = await xeroTenant(env, makeHelpers(env, 'accounting'));
-      const emp = { EmployeeID: link.employeeId, IncomeType: m.incomeType, TaxDeclaration: m.tax };
-      if (m.country) emp.CountryOfResidence = m.country;
+      const emp = { EmployeeID: link.employeeId };
+      if (m) { emp.IncomeType = m.incomeType; emp.TaxDeclaration = m.tax; if (m.country) emp.CountryOfResidence = m.country; }
+      if (superNow) {
+        const fid = await obFundId(env, x.id, su.usi, notes);
+        if (fid) emp.SuperMemberships = [{ SuperFundID: fid, EmployeeNumber: su.memberNumber }];
+        else if (!m) throw new Error(notes[0] || 'super fund not accepted');
+      }
       await obXpay(env, x.id, '/Employees', { method: 'POST', body: JSON.stringify([emp]) });
-      res.xero = true;
+      res.xero = !superNow || !!emp.SuperMemberships;
+      if (!res.xero) res.xeroError = notes[0] || 'super fund not accepted';
     } catch (e) { res.xeroError = (e && e.message) || 'failed'; }
   } else res.xeroError = 'not linked to a Xero employee';
   try {
     const folder = link.folderId || await obRoot(env);
-    const sig = form.get('signature');
     let sigDataUrl = '';
-    if (sig && typeof sig === 'object' && sig.size) {
-      await obPutFile(env, folder, link.name + ' - TFN declaration signature.png', sig);
-      if (sig.size < 200000) {
-        const bytes = new Uint8Array(await sig.arrayBuffer()); let bin = '';
-        for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
-        sigDataUrl = 'data:image/png;base64,' + btoa(bin);
+    if (needTfn) {
+      const sig = form.get('signature');
+      if (sig && typeof sig === 'object' && sig.size) {
+        await obPutFile(env, folder, link.name + ' - TFN declaration signature.png', sig);
+        if (sig.size < 200000) {
+          const bytes = new Uint8Array(await sig.arrayBuffer()); let bin = '';
+          for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+          sigDataUrl = 'data:image/png;base64,' + btoa(bin);
+        }
       }
     }
-    const tfnShown = res.xero ? '••• ••• ' + String(t.tfn).replace(/\D/g, '').slice(-3) + ' (full number is in Xero)' : String(t.tfn).replace(/\D/g, '');
-    const resTxt = { AUSTRALIANRESIDENT: 'Australian resident for tax purposes', FOREIGNRESIDENT: 'Foreign resident', WORKINGHOLIDAYMAKER: 'Working holiday maker (passport country ' + (t.countryOfResidence || '') + ')' }[t.residency];
     const row = (k, v) => '<tr><td style="padding:4px 12px 4px 0;color:#8C4A44">' + obEsc(k) + '</td><td>' + obEsc(v) + '</td></tr>';
-    const html = '<html><head><meta charset="utf-8"></head><body style="font-family:Arial,sans-serif;font-size:11pt;color:#2A1512">'
-      + '<h1 style="color:#6B1A1A;font-size:18pt">Tax file number declaration: ' + obEsc(link.name) + '</h1>'
-      + '<p>Jenik Hospitality Pty Ltd trading as Bainz · ABN 16 683 661 314<br>Submitted ' + obEsc(obMelStamp(at)) + ' (Melbourne time). Follows their new starter form of ' + obEsc(obMelStamp(new Date(link.created))) + ', where they said they had applied for a TFN.</p>'
-      + '<table>' + row('Tax file number', tfnShown) + row('Residency', resTxt)
-      + row('Claims tax-free threshold from Bainz', m.tax.TaxFreeThresholdClaimed ? 'Yes' : 'No')
-      + row('Study or training loan', t.studyTrainingLoan ? 'Yes' : 'No')
-      + row('Updated in Xero', res.xero ? 'Yes' : 'NO: enter by hand (' + res.xeroError + ')') + '</table>'
-      + '<p>I declare that the information I have given is true and correct.</p>'
-      + (sigDataUrl ? '<p><img src="' + sigDataUrl + '" width="300" alt="signature"></p>' : '')
-      + '<p>Signed by ' + obEsc(link.name) + ' on ' + obEsc(obMelStamp(at)) + '.</p></body></html>';
-    await obPutDoc(env, folder, link.name + ' - Tax file number declaration', html);
+    let html = '<html><head><meta charset="utf-8"></head><body style="font-family:Arial,sans-serif;font-size:11pt;color:#2A1512">';
+    if (needTfn) {
+      const tfnShown = res.xero ? '••• ••• ' + String(t.tfn).replace(/\D/g, '').slice(-3) + ' (full number is in Xero)' : String(t.tfn).replace(/\D/g, '');
+      const resTxt = { AUSTRALIANRESIDENT: 'Australian resident for tax purposes', FOREIGNRESIDENT: 'Foreign resident', WORKINGHOLIDAYMAKER: 'Working holiday maker (passport country ' + (t.countryOfResidence || '') + ')' }[t.residency];
+      html += '<h1 style="color:#6B1A1A;font-size:18pt">Tax file number declaration: ' + obEsc(link.name) + '</h1>'
+        + '<p>Jenik Hospitality Pty Ltd trading as Bainz · ABN 16 683 661 314<br>Submitted ' + obEsc(obMelStamp(at)) + ' (Melbourne time). Follows their new starter form of ' + obEsc(obMelStamp(new Date(link.created))) + ', where they said they were waiting for a TFN.</p>'
+        + '<table>' + row('Tax file number', tfnShown) + row('Residency', resTxt)
+        + row('Claims tax-free threshold from Bainz', m.tax.TaxFreeThresholdClaimed ? 'Yes' : 'No')
+        + row('Study or training loan', t.studyTrainingLoan ? 'Yes' : 'No')
+        + row('Updated in Xero', res.xero ? 'Yes' : 'NO: enter by hand (' + res.xeroError + ')') + '</table>'
+        + '<p>I declare that the information I have given is true and correct.</p>'
+        + (sigDataUrl ? '<p><img src="' + sigDataUrl + '" width="300" alt="signature"></p>' : '')
+        + '<p>Signed by ' + obEsc(link.name) + ' on ' + obEsc(obMelStamp(at)) + '.</p>';
+    }
+    if (needSuper) {
+      html += '<h2 style="color:#6B1A1A;font-size:15pt">Super fund: ' + obEsc(link.name) + '</h2>'
+        + (superLater ? '<p>Not yet. They don’t have a super fund yet and will send it within 14 days (by ' + obEsc(obMelStamp(new Date(at.getTime() + 14 * 86400000)).replace(/ at .*/, '')) + ').</p>'
+          : '<p>Sent ' + obEsc(obMelStamp(at)) + ' (Melbourne time).</p><table>' + row('Fund', su.fundName) + row('USI', su.usi + (su.productName ? ' (checked: ' + su.productName + ')' : '')) + row('Member number', su.memberNumber)
+            + row('Added in Xero', res.xero ? 'Yes' : 'NO: add by hand (' + res.xeroError + ')') + '</table>');
+    }
+    html += '</body></html>';
+    const docName = needTfn ? link.name + ' - Tax file number declaration' : link.name + ' - Super fund details';
+    await obPutDoc(env, folder, docName, html);
     res.drive = true;
   } catch (e) { res.driveError = (e && e.message) || 'failed'; }
   if (!res.xero && !res.drive) return json({ ok: false, error: 'Your details couldn’t be sent just now. Please try again in a few minutes, or tell Linda.' }, 502);
-  await env.TOKENS.put('tfnlink:' + code, JSON.stringify({ ...link, status: 'done', doneAt: at.toISOString() }), { expirationTtl: 90 * 86400 });
-  const pend = ((await env.TOKENS.get('tfn:pending', 'json')) || []).filter((p) => p.id !== link.subId);
+  let pend = (await env.TOKENS.get('tfn:pending', 'json')) || [];
+  if (superLater) {
+    /* TFN in; super still to come within 14 days of now. Same link stays open. */
+    const tl = { ...link, needTfn: false, needSuper: true, tfnDoneAt: at.toISOString() };
+    await env.TOKENS.put('tfnlink:' + code, JSON.stringify(tl), { expirationTtl: 60 * 86400 });
+    const due = new Date(at.getTime() + 14 * 86400000);
+    let found = false;
+    pend = pend.map((p) => {
+      if (p.id !== link.subId) return p;
+      found = true;
+      return { ...p, needTfn: false, needSuper: true, dueAt: due.toISOString(), ownerAt: new Date(due.getTime() + 2 * 86400000).toISOString(), reminded: [] };
+    });
+    if (!found) pend.push({ id: link.subId, name: link.name, firstName: link.firstName, email: link.email, submittedAt: link.created, needTfn: false, needSuper: true,
+      dueAt: due.toISOString(), ownerAt: new Date(due.getTime() + 2 * 86400000).toISOString(), tfnUrl: new URL(request.url).origin + '/tfn/' + code, reminded: [] });
+    try { if (link.email) await obSendMail(env, link.email, 'Bainz: now send us your super fund details', obFollowEmail(link.firstName, new URL(request.url).origin + '/tfn/' + code, false, true, 'super14')); } catch (e) {}
+  } else {
+    await env.TOKENS.put('tfnlink:' + code, JSON.stringify({ ...link, status: 'done', doneAt: at.toISOString() }), { expirationTtl: 90 * 86400 });
+    pend = pend.filter((p) => p.id !== link.subId);
+  }
   await env.TOKENS.put('tfn:pending', JSON.stringify(pend));
+  const what = needTfn && superNow ? 'their tax file number and super fund' : needTfn ? 'their tax file number' : 'their super fund';
   try {
-    await obSendMail(env, OB_NOTIFY, link.name + ' added their tax file number' + (res.xero ? '' : ' (needs a look)'),
+    await obSendMail(env, OB_NOTIFY, link.name + ' sent ' + what + (res.xero ? '' : ' (needs a look)'),
       '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
-      + '<p style="font-size:20px;font-weight:bold;margin:0 0 12px">' + obEsc(link.name) + ' sent their tax file number declaration</p>'
-      + '<p><b>Xero:</b> ' + (res.xero ? 'updated with their tax file number and tax answers. Check their Taxes tab once.' : 'NOT updated (' + obEsc(res.xeroError) + '). The full number is in their Drive declaration, so enter it by hand.') + '<br>'
-      + '<b>Drive:</b> ' + (res.drive ? 'signed declaration saved in their folder.' : 'NOT saved (' + obEsc(res.driveError) + ').') + '</p>'
-      + '<p>They\u2019ve been taken off the waiting list, so no more reminders will go out for them.</p></div>');
+      + '<p style="font-size:20px;font-weight:bold;margin:0 0 12px">' + obEsc(link.name) + ' sent ' + what + '</p>'
+      + '<p><b>Xero:</b> ' + (res.xero ? 'updated' + (needTfn ? ' with their tax file number and tax answers' : '') + (superNow ? (needTfn ? ' and' : '') + ' with their super fund (' + obEsc(su.fundName) + ')' : '') + '. Check their employee record once' + (superNow ? ', and that the super line in their pay template points to the fund' : '') + '.' : 'NOT updated (' + obEsc(res.xeroError) + '). The details are in their Drive folder, so enter them by hand.') + '<br>'
+      + '<b>Drive:</b> ' + (res.drive ? 'saved in their folder.' : 'NOT saved (' + obEsc(res.driveError) + ').') + '</p>'
+      + (superLater ? '<p>They don’t have a super fund yet. They’ve been asked to send it within 14 days; you’ll be told if they don’t.</p>' : '<p>They’ve been taken off the waiting list, so no more reminders will go out for them.</p>')
+      + notes.map((n) => '<p>' + obEsc(n) + '</p>').join('') + '</div>');
   } catch (e) {}
-  return json({ ok: true });
+  return json({ ok: true, superLater });
 }
 
 /* Current staff (5 Nov 2026): what Xero holds, for prefilling their form.
@@ -4056,7 +4142,7 @@ function obRecordHtml(d, ctx) {
   d.tax = d.tax || {}; d.bank = d.bank || { bsb: '', accountNumber: '' }; d.super = d.super || {};
   const tfnText = d.tax.tfnMode === 'provided'
     ? (masked ? '••• ••• ' + String(d.tax.tfn).slice(-3) + ' (full number is in Xero)' : String(d.tax.tfn))
-    : ({ applied: 'Not given: has applied for one (must be given within 28 days)', under18: 'Not given: under 18 exemption', pension: 'Not given: pension or benefit exemption' }[d.tax.tfnMode]);
+    : ({ applied: 'Not given: has applied for one or is waiting for it (under 18; must be given within 28 days)', under18: 'Not given: under 18 exemption', pension: 'Not given: pension or benefit exemption' }[d.tax.tfnMode]);
   const accText = masked ? '••••' + String(d.bank.accountNumber).slice(-3) + ' (full number is in Xero)' : String(d.bank.accountNumber);
   const resText = { AUSTRALIANRESIDENT: 'Australian resident for tax purposes', FOREIGNRESIDENT: 'Foreign resident', WORKINGHOLIDAYMAKER: 'Working holiday maker' + (d.tax.countryOfResidence ? ' (passport country ' + d.tax.countryOfResidence + ')' : '') }[d.tax.residency];
   const wr = { citizen: 'Australian citizen', pr: 'Permanent resident (incl. NZ citizen)', visa: 'Visa holder' }[d.workRights.status] || '';
@@ -4098,7 +4184,7 @@ function obRecordHtml(d, ctx) {
       row('Study or training loan', d.tax.studyTrainingLoan ? 'Yes' : 'No'),
       row('Tax scale', d.tax.residency === 'WORKINGHOLIDAYMAKER' ? 'Working holiday maker' : d.tax.residency === 'FOREIGNRESIDENT' ? 'Foreign resident' : 'Regular')
     ]))
-    + ((d.existing && !(d.updates || {}).super) ? '' : sec('Super', [row('Fund', d.super.fundName), row('USI', d.super.usi + (d.super.productName ? ' (checked: ' + d.super.productName + ')' : '')), row('Member number', d.super.memberNumber)]))
+    + ((d.existing && !(d.updates || {}).super) ? '' : d.super.pending ? sec('Super', [row('Fund', 'Not yet: under 18, no super fund yet. Must send their fund details within 14 days of getting their tax file number (they were emailed a link).')]) : sec('Super', [row('Fund', d.super.fundName), row('USI', d.super.usi + (d.super.productName ? ' (checked: ' + d.super.productName + ')' : '')), row('Member number', d.super.memberNumber)]))
     + ((d.existing && !(d.updates || {}).bank) ? '' : sec('Bank', [row('Account name', d.bank.accountName), row('BSB', d.bank.bsb.slice(0, 3) + '-' + d.bank.bsb.slice(3)), row('Account number', accText), row('Statement text', OB_STATEMENT)]))
     + (d.ageCheck && d.ageCheck.under18 ? sec('Age (under 18)', [
       row('Date of birth', p.dateOfBirth),
@@ -4253,9 +4339,16 @@ async function obMakeContract(env, request, origin) {
   return { ok: true, url: link, emailed, emailError, pages };
 }
 
+function obUnder18(dob) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob || '')) return false;
+  const [y, m, dd] = dob.split('-').map(Number);
+  const [ty, tm, td] = obMelDate(new Date()).split('-').map(Number);
+  return ty - y - ((tm < m || (tm === m && td < dd)) ? 1 : 0) < 18;
+}
 function obValidate(d, existing) {
   const bad = [];
   const p = d && d.personal || {};
+  const u18 = obUnder18(p.dateOfBirth);
   if (!p.firstName || !p.lastName) bad.push('name');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.dateOfBirth || '')) bad.push('date of birth');
   else {
@@ -4276,12 +4369,15 @@ function obValidate(d, existing) {
   const u = existing ? (d.updates || {}) : { tax: true, super: true, bank: true };
   if (u.tax) {
   if (t.tfnMode === 'provided' && !obTfnValid(t.tfn)) bad.push('tax file number');
-  if (!(existing ? ['provided'] : ['provided', 'applied']).includes(t.tfnMode)) bad.push('tax file number');
+  /* OWNER DECISION 13 Dec 2026: only under 18s may start while waiting for their TFN */
+  if (!(existing ? ['provided'] : u18 ? ['provided', 'applied'] : ['provided']).includes(t.tfnMode)) bad.push(!existing && t.tfnMode === 'applied' ? 'tax file number (18 and over must give it)' : 'tax file number');
   if (!['AUSTRALIANRESIDENT', 'FOREIGNRESIDENT', 'WORKINGHOLIDAYMAKER'].includes(t.residency)) bad.push('residency');
   if (t.residency === 'WORKINGHOLIDAYMAKER' && !/^[A-Z]{2}$/.test(t.countryOfResidence || '')) bad.push('passport country');
   }
   const s = d.super || {};
-  if (u.super && (!s.fundName || !OB_USI.test(String(s.usi || '').replace(/\s/g, '')) || !s.memberNumber)) bad.push('super');
+  /* OWNER DECISION 13 Dec 2026: under 18s may start without a super fund; they send it within 14 days of getting their TFN */
+  if (u.super && s.pending) { if (existing || !u18) bad.push('super (18 and over must give their fund)'); }
+  else if (u.super && (!s.fundName || !OB_USI.test(String(s.usi || '').replace(/\s/g, '')) || !s.memberNumber)) bad.push('super');
   const b = d.bank || {};
   if (u.bank && (!b.accountName || !/^\d{6}$/.test(b.bsb || '') || !/^\d{5,9}$/.test(b.accountNumber || ''))) bad.push('bank');
   if (!['citizen', 'pr', 'visa'].includes((d.workRights || {}).status)) bad.push('work rights');
@@ -4331,7 +4427,7 @@ async function obSubmit(env, request, code) {
   }
   const bad = obValidate(d, existing);
   if (bad.length) return json({ ok: false, error: 'Please check: ' + bad.join(', ') + '.' }, 400);
-  if (!existing || d.updates.super) {
+  if ((!existing || d.updates.super) && !d.super.pending) {
     const fund = await obUsiLookup(env, d.super.usi);
     if (fund && !fund.found) return json({ ok: false, error: 'We couldn’t find super fund USI ' + d.super.usi + ' in the national list of funds. Check it on your fund’s website or member statement.' }, 400);
     if (fund && fund.found) d.super.productName = fund.name;
@@ -4461,33 +4557,30 @@ async function obSubmit(env, request, code) {
     return json({ ok: false, error: 'Your details couldn’t be sent just now. Please try again in a few minutes, or tell Linda.' }, 502);
   }
   await env.TOKENS.put('sub:' + out.id, JSON.stringify(out));
-  /* Tax file number applied for: remind the owner (hello@bainz.au) to chase it before the 28 days run out */
-  if (!existing && d.tax && d.tax.tfnMode === 'applied') {
+  /* Tax file number applied for and/or (under 18, 13 Dec 2026) no super fund yet:
+     one personal link to send what's missing; it updates Xero and Drive. */
+  const needTfn = !existing && !!(d.tax && d.tax.tfnMode === 'applied');
+  const needSuper = !existing && !!(d.super && d.super.pending);
+  if (needTfn || needSuper) {
     let tfnUrl = '';
     /* OWNER DECISION 28 Oct 2026: email them a personal link to a full TFN
        declaration for when the number arrives; it updates Xero and Drive.
-       The link lasts 60 days. */
+       The link lasts 60 days (90 when super is also outstanding). */
     try {
       const tcode = obCode();
       const folderId = out.drive.ok ? ((out.drive.folderUrl || '').match(/folders\/([A-Za-z0-9_-]+)/) || [])[1] || '' : '';
       await env.TOKENS.put('tfnlink:' + tcode, JSON.stringify({ subId: out.id, name, firstName: d.personal.firstName, email: d.personal.email,
-        employeeId: out.xero.employeeId || '', folderId, created: out.submittedAt, status: 'open' }), { expirationTtl: 60 * 86400 });
+        employeeId: out.xero.employeeId || '', folderId, created: out.submittedAt, status: 'open', needTfn, needSuper }), { expirationTtl: (needSuper ? 90 : 60) * 86400 });
       const tlink = new URL(request.url).origin + '/tfn/' + tcode;
       tfnUrl = tlink;
-      await obSendMail(env, d.personal.email, 'Bainz: add your tax file number when it arrives',
-        '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
-        + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
-        + '<p>Hi ' + obEsc(d.personal.firstName) + ',</p>'
-        + '<p>Thanks for sending your new starter form. You said you\u2019ve applied for a tax file number. As soon as it arrives, open the link below and fill in your tax file number declaration. It takes 2 minutes.</p>'
-        + '<p><b>Please do it within 28 days of starting.</b> Until we have your number, tax law means we have to take tax at the top rate from your pay.</p>'
-        + '<p style="margin:24px 0"><a href="' + tlink + '" style="background:#6B1A1A;color:#FDF7EE;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Add my tax file number</a></p>'
-        + '<p style="font-size:13px">Or copy this link: ' + tlink + '<br>Keep this email. The link is just for you and works for 2 months.</p>'
-        + '<p>Thanks!<br>Linda<br>Bainz \u00b7 4 Baines Crescent, Torquay</p></div>');
-    } catch (e) { /* the form is saved either way; Linda still gets the day-30 notice */ }
+      await obSendMail(env, d.personal.email, obFollowSubject(needTfn, needSuper), obFollowEmail(d.personal.firstName, tlink, needTfn, needSuper, 'start'));
+    } catch (e) { /* the form is saved either way; Linda still gets the notice */ }
     const pend = (await env.TOKENS.get('tfn:pending', 'json')) || [];
+    const due = (needTfn ? 28 : 14) * 86400000;
     pend.push({ id: out.id, name, firstName: d.personal.firstName, email: d.personal.email, phone: d.personal.phone, submittedAt: out.submittedAt,
-      dueAt: new Date(submittedAt.getTime() + 28 * 86400000).toISOString(),
-      ownerAt: new Date(submittedAt.getTime() + 30 * 86400000).toISOString(), tfnUrl, reminded: [] });
+      needTfn, needSuper,
+      dueAt: new Date(submittedAt.getTime() + due).toISOString(),
+      ownerAt: new Date(submittedAt.getTime() + due + 2 * 86400000).toISOString(), tfnUrl, reminded: [] });
     await env.TOKENS.put('tfn:pending', JSON.stringify(pend.slice(-100)));
   }
   const idx = (await env.TOKENS.get('staff:index', 'json')) || [];
@@ -4582,7 +4675,7 @@ async function obStaffStatus(env) {
     drive: { connected: !!(g && g.refresh_token), mail: !!(g && g.refresh_token && /gmail\.send/.test(g.scope || '')), keysSet: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) },
     links, subs,
     inductions: ((await env.TOKENS.get('ind:index', 'json')) || []).slice(0, 40),
-    tfnPending: ((await env.TOKENS.get('tfn:pending', 'json')) || []).map((p) => ({ id: p.id, name: p.name, submittedAt: p.submittedAt, dueAt: p.dueAt }))
+    tfnPending: ((await env.TOKENS.get('tfn:pending', 'json')) || []).map((p) => ({ id: p.id, name: p.name, submittedAt: p.submittedAt, dueAt: p.dueAt, needTfn: p.needTfn !== false, needSuper: !!p.needSuper }))
   };
 }
 
@@ -4686,6 +4779,7 @@ async function obNotifyOwner(env, out, d, origin) {
     for (const n of (out.xero.notes || [])) if (!/^Set by hand/.test(n)) todo.push(n);
   } else todo.push('Xero didn\u2019t take it (' + out.xero.error + '). Open New staff and tap Try Xero again. If that still fails, add them by hand using the record in Drive.');
   if (d.workRights && d.workRights.status === 'visa') todo.push('Visa holder (subclass ' + (d.workRights.visaSubclass || '?') + '): check their VEVO statement in Drive (work conditions, expiry) before their first shift.');
+  if (!out.existing && d.super && d.super.pending) todo.push('Under 18 with no super fund yet: Xero has no super fund for them. They\u2019ve been emailed a link to send their fund details within 14 days of getting their tax file number (it updates Xero and Drive). You\u2019ll be emailed if they don\u2019t. If it isn\u2019t in by the next super payment, pay into the stapled or default fund.');
   if (!out.existing && d.tax && d.tax.tfnMode === 'applied') todo.push('They\u2019ve applied for a tax file number. They\u2019ve been emailed a link to send it with a signed declaration when it arrives (it updates Xero and Drive). They get a reminder on day 28, and you\u2019ll be told on day 30 if it still hasn\u2019t come.');
   if (d.ageCheck && d.ageCheck.under18) todo.push(d.ageCheck.parent
     ? 'Under 18: ' + d.ageCheck.parent.name + ' (' + d.ageCheck.parent.relationship + ') confirmed their date of birth. Check the parent ID in Drive.'
@@ -4723,7 +4817,9 @@ async function obNotifyOwner(env, out, d, origin) {
    on a tax file number. "Got it" on /staff removes them from the list. */
 async function obTfnReminders(env) {
   /* OWNER DECISION 28 Oct 2026: day 28 -> the starter gets a reminder with their
-     link; day 30 -> hello@bainz.au is told if it still hasn't come in. */
+     link; day 30 -> hello@bainz.au is told if it still hasn't come in.
+     13 Dec 2026: same for an under 18's super fund, due 14 days after they
+     started (no TFN needed) or after they sent their TFN; told 2 days later. */
   const pend = (await env.TOKENS.get('tfn:pending', 'json')) || [];
   if (!pend.length) return;
   const now = Date.now();
@@ -4731,32 +4827,28 @@ async function obTfnReminders(env) {
   let changed = false;
   for (const p of pend) {
     p.reminded = p.reminded || [];
+    const needTfn = p.needTfn !== false, needSuper = !!p.needSuper;
     if (now >= Date.parse(p.dueAt) && !p.reminded.includes('staff28')) {
       if (p.email && p.tfnUrl) {
         try {
-          await obSendMail(env, p.email, 'Reminder: your tax file number for Bainz',
-            '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
-            + '<p style="font-size:22px;font-weight:bold;margin:0 0 16px">Bainz.</p>'
-            + '<p>Hi ' + obEsc(p.firstName || p.name) + ',</p>'
-            + '<p>It’s been 28 days since you told us you’d applied for a tax file number, and we haven’t received it yet. Until we have it, tax law means we have to take tax at the top rate from your pay.</p>'
-            + '<p>If it has arrived, please fill in your declaration now. It takes 2 minutes.</p>'
-            + '<p style="margin:24px 0"><a href="' + p.tfnUrl + '" style="background:#6B1A1A;color:#FDF7EE;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:bold">Add my tax file number</a></p>'
-            + '<p>Still waiting on the ATO? Just let Linda know.</p>'
-            + '<p>Thanks!<br>Linda<br>Bainz · 4 Baines Crescent, Torquay</p></div>');
+          await obSendMail(env, p.email, needTfn ? 'Reminder: your tax file number for Bainz' : 'Reminder: your super fund details for Bainz', obFollowEmail(p.firstName || p.name, p.tfnUrl, needTfn, needSuper, 'reminder'));
           p.reminded.push('staff28'); changed = true;
         } catch (e) { /* tries again tomorrow */ }
       } else { p.reminded.push('staff28'); changed = true; }
     }
     const ownerAt = p.ownerAt || new Date(Date.parse(p.dueAt) + 2 * 86400000).toISOString();
     if (now >= Date.parse(ownerAt) && !p.reminded.includes('owner30')) {
+      const what = needTfn && needSuper ? 'tax file number or super fund' : needTfn ? 'tax file number' : 'super fund';
       const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#6B1A1A;background:#FDF7EE;padding:24px">'
-        + '<p style="font-size:20px;font-weight:bold;margin:0 0 12px">Still no tax file number: ' + obEsc(p.name) + '</p>'
-        + '<p>' + obEsc(p.name) + ' said they’d applied for a tax file number when they sent their form on ' + obEsc(day(p.submittedAt)) + '. Their 28 days ended on ' + obEsc(day(p.dueAt)) + ' and they haven’t sent it. They were emailed a reminder with their link on that day.</p>'
-        + '<p>Until you have it, tax has to be withheld at the top rate plus Medicare.</p>'
+        + '<p style="font-size:20px;font-weight:bold;margin:0 0 12px">Still no ' + what + ': ' + obEsc(p.name) + '</p>'
+        + (needTfn
+          ? '<p>' + obEsc(p.name) + ' said they were waiting for a tax file number when they sent their form on ' + obEsc(day(p.submittedAt)) + '. Their 28 days ended on ' + obEsc(day(p.dueAt)) + ' and they haven’t sent it. They were emailed a reminder with their link on that day.</p><p>Until you have it, tax has to be withheld at the top rate plus Medicare.</p>'
+          : '<p>' + obEsc(p.name) + ' (under 18) had no super fund yet. Their 14 days to send it ended on ' + obEsc(day(p.dueAt)) + ' and they haven’t sent it. They were emailed a reminder with their link on that day.</p><p>Super still has to be paid by the due date. If they don’t choose a fund, request their stapled fund from the ATO (Online services for business) or pay into the default fund.</p>')
+        + (needTfn && needSuper ? '<p>They also still need to send their super fund details.</p>' : '')
         + '<p>Contact: ' + obEsc(p.phone || '') + (p.email ? ' · ' + obEsc(p.email) : '') + '</p>'
-        + '<p>If they give it to you another way, add it in Xero (Employee › Taxes) and tick <b>Got it</b> on the New staff page.</p></div>';
+        + '<p>If they give it to you another way, add it in Xero and tick <b>Got it</b> on the New staff page.</p></div>';
       try {
-        await obSendMail(env, OB_NOTIFY, 'Still no tax file number from ' + p.name + ' (day 30)', html);
+        await obSendMail(env, OB_NOTIFY, 'Still no ' + what + ' from ' + p.name, html);
         p.reminded.push('owner30'); changed = true;
       } catch (e) { /* tries again tomorrow */ }
     }
@@ -4876,7 +4968,8 @@ function obParseRecord(html, sub) {
   if (!d.personal.firstName || !d.personal.lastName) need.push('name');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.personal.dateOfBirth)) need.push('date of birth');
   if (!/^\d{4}$/.test(d.personal.address.postalCode)) need.push('address');
-  if (!OB_USI.test(d.super.usi) || !d.super.memberNumber) need.push('super');
+  if (/^Not yet/i.test(rows['Fund'] || '')) d.super = { pending: true, fundName: '', usi: '', memberNumber: '' };
+  else if (!OB_USI.test(d.super.usi) || !d.super.memberNumber) need.push('super');
   if (!/^\d{6}$/.test(d.bank.bsb) || !/^\d{5,9}$/.test(d.bank.accountNumber) || !d.bank.accountName) { if (!need.some((n) => /^bank/.test(n))) need.push('bank'); }
   return { d, need };
 }
@@ -6142,7 +6235,7 @@ export default {
     if (tfnM) {
       if (tfnM[1]) return request.method === 'POST' ? obTfnSubmit(env, request, tfnM[2]) : json({ error: 'not found' }, 404);
       const tl = await env.TOKENS.get('tfnlink:' + tfnM[2], 'json');
-      const tboot = JSON.stringify({ state: !tl ? 'expired' : tl.status === 'done' ? 'done' : 'open', firstName: (tl && tl.firstName) || '' }).replace(/</g, '\\u003c');
+      const tboot = JSON.stringify({ state: !tl ? 'expired' : tl.status === 'done' ? 'done' : 'open', firstName: (tl && tl.firstName) || '', needTfn: !tl || tl.needTfn !== false, needSuper: !!(tl && tl.needSuper) }).replace(/</g, '\\u003c');
       return htmlResponse(tfnHtml.replace('/*__BOOT__*/null', tboot));
     }
 

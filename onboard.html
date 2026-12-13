@@ -155,6 +155,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
         <li class="new-only">Your <b>tax file number</b> (in myGov under ATO, or on a past tax return)</li>
         <li class="new-only">Your <b>bank BSB and account number</b></li>
         <li class="new-only">Your <b>super fund</b> name, USI and member number. No fund yet? Open one online first; it takes about 10 minutes.</li>
+        <li class="new-only"><b>Under 18</b> and still waiting for your tax file number or don't have a super fund yet? That's OK, you can still fill this in. You'll send them to us later.</li>
         <li>Your <b>emergency contact</b>'s name and phone number</li>
         <li>Your <b>DoFoodSafely certificate</b>. Don't have one? Do the free <a href="https://dofoodsafely.health.vic.gov.au/" target="_blank" rel="noopener" style="color:var(--brand);font-weight:700">DoFoodSafely course</a> online first (about 30 to 60 minutes) and save the certificate.</li>
         <li class="foh-only">Your <b>RSA certificate</b>, if you have one</li>
@@ -248,8 +249,9 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
     <div class="fields">
       <div class="choices" id="tfnMode" data-group="Choose one">
         <label class="choice"><input type="radio" name="tfnMode" value="provided" checked><span><b>I have a tax file number</b></span></label>
-        <label class="choice"><input type="radio" name="tfnMode" value="applied"><span><b>I've applied for one</b><small>Give it to us within 28 days, or we have to tax you at the top rate.</small></span></label>
+        <label class="choice" id="tfnWaitChoice" hidden><input type="radio" name="tfnMode" value="applied"><span><b>I'm waiting for my tax file number</b><small>For under 18s. Apply for free at ato.gov.au (search "apply for a TFN") if you haven't yet. We'll email you a link to send it as soon as it arrives. Please send it within 28 days, or tax law means we have to take tax at the top rate.</small></span></label>
       </div>
+      <p class="note" id="tfnAdultNote">Everyone 18 and over needs a tax file number to start at Bainz.</p>
       <div class="f" id="tfnField"><label class="l" for="tfn">Tax file number</label><input type="text" id="tfn" class="mono" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="123 456 789"><span class="msg">That isn't a valid tax file number. Check the 9 digits.</span><span class="hint">Find it in myGov (ATO), on a past tax return or a notice of assessment.</span></div>
 
       <h2 class="group">Residency for tax</h2>
@@ -294,6 +296,16 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
     <h1 class="step-title">Your super fund</h1>
     <p class="lead">Everyone at Bainz gets super, at any age. We pay 12% on top of your wages, every payday.</p>
     <div class="fields">
+      <div class="choices" id="superHave" data-group="Choose one" hidden>
+        <label class="choice"><input type="radio" name="superHave" value="yes"><span><b>I have a super fund</b></span></label>
+        <label class="choice"><input type="radio" name="superHave" value="no"><span><b>I don't have a super fund yet</b><small>For under 18s.</small></span></label>
+        <p class="group-msg">Choose one</p>
+      </div>
+      <div class="note" id="superLater" hidden>
+        <p style="margin:0 0 6px"><b>That's OK for now.</b> As soon as you have your tax file number, open a super account and send us your fund details <b>within 14 days</b>. We'll email you a link to send them.</p>
+        <p style="margin:0">Opening one is free and takes about 10 minutes on the fund's website. Hostplus is the industry fund for hospitality, and AustralianSuper and Aware Super are other big ones. Your super still gets paid, it just needs a fund to go into, so please don't put it off.</p>
+      </div>
+      <div id="superFields" style="display:grid;gap:16px">
       <details class="explain" open><summary>Don't have a super fund yet?</summary>
         <p><b>You might already have one.</b> If you've worked before, log in to myGov, open ATO, then Super, then Manage. Your funds and their details are listed there.</p>
         <p><b>Starting fresh?</b> Open an account on any fund's website. It's free and takes about 10 minutes. Hostplus is the industry fund for hospitality, and AustralianSuper and Aware Super are other big ones.</p>
@@ -303,6 +315,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
       <div class="f"><label class="l" for="usi">Fund USI</label><input type="text" id="usi" class="mono" autocomplete="off" required data-strip="\s" data-pattern="^([A-Za-z]{3}\d{4}[A-Za-z]{2}|\d{14})$"><span class="msg">That doesn't look like a USI. It's either 3 letters, 4 numbers and 2 letters (like HOS0100AU), or 14 numbers.</span><span class="hint">The fund's Unique Superannuation Identifier, e.g. HOS0100AU. Search your fund's name plus "USI", or check your member statement.</span><span class="hint" id="usiResult" hidden></span></div>
       <div class="f"><label class="l" for="memberNo">Member number</label><input type="text" id="memberNo" class="mono" autocomplete="off" required><span class="msg">Enter your member number</span></div>
       <p class="note">Self-managed fund? Tell Linda and she'll set it up with you.</p>
+      </div>
     </div>
   </section>
 
@@ -736,7 +749,23 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
   window.addEventListener('resize',sizePCanvas);
   function isU18(){ const v = val('dob'); return /^\d{4}-\d{2}-\d{2}$/.test(v) && ageOn(v, new Date()) < 18; }
   function needParent(){ return isU18() && radio('idDob') === 'no'; }
+  /* 13 Dec 2026 (owner): under 18s can start while waiting for their tax file
+     number and before they have a super fund; 18 and over must give both. */
+  const junior = () => !EXISTING && isU18();
+  const superLater = () => junior() && radio('superHave') === 'no';
+  function syncSuper(){ const l = superLater(); $('#superLater').hidden = !l; $('#superFields').hidden = l; }
+  function syncJunior(){
+    const j = junior();
+    $('#tfnWaitChoice').hidden = !j;
+    $('#tfnAdultNote').hidden = j || EXISTING;
+    if (!j && radio('tfnMode') === 'applied') { document.querySelector('input[name="tfnMode"][value="provided"]').checked = true; syncTax(); }
+    $('#superHave').hidden = !j;
+    if (!j) $$('input[name="superHave"]').forEach(r => { r.checked = false; });
+    syncSuper();
+  }
+  $$('input[name="superHave"]').forEach(r => r.addEventListener('change', () => { $('#superHave').classList.remove('group-bad'); syncSuper(); }));
   function syncAge(){
+    syncJunior();
     $('#u18Block').hidden = !isU18();
     $('#parentBlock').hidden = !needParent();
     if (needParent()) requestAnimationFrame(sizePCanvas);
@@ -792,10 +821,13 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
       if (!checkGroup('healthAck')) ok=false; return ok; },
     () => { let ok=true;
       if (radio('tfnMode')==='provided' && !checkField('tfn', v=>tfnValid(v))) ok=false;
+      if (radio('tfnMode')==='applied' && !junior()) ok=false;
       ['residency','tft','loans'].forEach(g=>{ if(!checkGroup(g)) ok=false; });
       if (radio('residency')==='WORKINGHOLIDAYMAKER'){ $('#country').required=true; if(!checkField('country')) ok=false; } else $('#country').required=false;
       return ok; },
-    () => { let ok=true; ['fundName','usi','memberNo'].forEach(id=>{ if(!checkField(id)) ok=false; });
+    () => { if (junior() && !checkGroup('superHave')) return false;
+      if (superLater()) return true;
+      let ok=true; ['fundName','usi','memberNo'].forEach(id=>{ if(!checkField(id)) ok=false; });
       if (ok && USI_STATE.usi === val('usi').replace(/\s/g,'').toUpperCase() && USI_STATE.found === false) { $('#usi').closest('.f').classList.add('bad'); ok=false; }
       return ok; },
     () => { let ok=true; ['accName','bsb','accNo'].forEach(id=>{ if(!checkField(id)) ok=false; });
@@ -839,7 +871,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
       tax:{ tfn: tfnMode==='provided' ? digits(val('tfn')) : '', tfnMode,
         residency:radio('residency'), countryOfResidence: radio('residency')==='WORKINGHOLIDAYMAKER' ? val('country') : '',
         claimTaxFreeThreshold: radio('tft')==='yes', studyTrainingLoan: radio('loans')==='yes' },
-      super:{ fundName:val('fundName'), usi:val('usi').replace(/\s/g,'').toUpperCase(), memberNumber:val('memberNo') },
+      super: superLater() ? { pending:true, fundName:'', usi:'', memberNumber:'' } : { fundName:val('fundName'), usi:val('usi').replace(/\s/g,'').toUpperCase(), memberNumber:val('memberNo') },
       rsa: FOH ? radio('rsa') : '',
       updates: EXISTING ? { tax: radio('updTax') === 'update', super: radio('updSuper') === 'update', bank: radio('updBank') === 'update' } : null,
       media: { choice: document.querySelector('input[name="media"]:checked') ? 'agreed' : '', parentAgrees: isU18() ? !!document.querySelector('input[name="mediaParent"]:checked') : null, concern: val('mediaConcern') },
@@ -854,7 +886,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
   const mask = s => s ? '•••• ' + s.slice(-3) : '—';
   const resLabel = {AUSTRALIANRESIDENT:'Australian resident',FOREIGNRESIDENT:'Foreign resident',WORKINGHOLIDAYMAKER:'Working holiday maker'};
   const wrLabel = {citizen:'Australian citizen',pr:'Permanent resident',visa:'Visa holder'};
-  const tfnLabel = {applied:'Applied for',under18:'Under 18 exemption',pension:'Pension or benefit'};
+  const tfnLabel = {applied:'Waiting for it (send within 28 days)',under18:'Under 18 exemption',pension:'Pension or benefit'};
   function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
   function buildReview(){
     const d = collect(); const dob = d.personal.dateOfBirth ? new Date(d.personal.dateOfBirth).toLocaleDateString('en-AU') : '';
@@ -863,7 +895,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
       ['Emergency contact',1,[['Name',d.emergencyContact.name],['Relationship',d.emergencyContact.relationship],['Phone',d.emergencyContact.phone],['Email',d.emergencyContact.email||'—']]],
       ['Health',2,[['Pre-existing injury or condition',d.health.disclosed?'Yes (details given)':'No'],['Emergency note',d.health.emergencyNote||'—']]],
       ['Tax',3,[['Tax file number', d.tax.tfnMode==='provided'?mask(d.tax.tfn):tfnLabel[d.tax.tfnMode]],['Residency',resLabel[d.tax.residency]],['Tax-free threshold',d.tax.claimTaxFreeThreshold?'Claiming':'Not claiming'],['Study or training loan',d.tax.studyTrainingLoan?'Yes':'No']]],
-      ['Super',4,[['Fund',d.super.fundName],['USI',d.super.usi],['Member number',mask(d.super.memberNumber)]]],
+      ['Super',4, d.super.pending ? [['Fund','Not yet. You\u2019ll send it within 14 days of getting your tax file number.']] : [['Fund',d.super.fundName],['USI',d.super.usi],['Member number',mask(d.super.memberNumber)]]],
       ['Bank',5,[['Account name',d.bank.accountName],['BSB',d.bank.bsb.slice(0,3)+'-'+d.bank.bsb.slice(3)],['Account',mask(d.bank.accountNumber)]]],
       ['ID and work rights',6,[['Work rights',wrLabel[d.workRights.status]+(d.workRights.visaSubclass?' · subclass '+d.workRights.visaSubclass:'')],['Photo ID',files.idFile?files.idFile.name:'—']].concat(FOH?[['RSA',d.rsa==='have'?'Has a current RSA':d.rsa==='kitchen'?'Kitchen only, no RSA needed':'Agrees to hold one as a condition of employment']]:[])]
     ];
@@ -880,6 +912,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
     $('#back').hidden = i===0 || isDone;
     $('#next').hidden = isDone;
     $('#next').textContent = isReview ? 'Send to Bainz' : i===formSteps-1 ? 'Review' : 'Next';
+    syncJunior();
     if (isReview) buildReview();
     if (i===formSteps-1) requestAnimationFrame(sizeCanvas);
     window.scrollTo({top:0,behavior:'auto'});
@@ -1008,7 +1041,7 @@ canvas#sig,canvas#psig{width:100%;height:160px;background:var(--field);border:1.
     } finally { sending = false; btn.disabled = false; if (cur!==formSteps+1) btn.textContent = 'Send to Bainz'; }
   }
 
-  syncTax();
+  syncTax(); syncJunior();
   steps.slice(0, formSteps).forEach(sec => sec.hidden = !!sec.dataset.skip);
   $('#progress').hidden = true; $('#back').hidden = true; $('#next').textContent = 'Send to Bainz';
   requestAnimationFrame(sizeCanvas);

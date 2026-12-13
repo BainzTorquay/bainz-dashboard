@@ -245,8 +245,8 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   </section>
 
   <section class="card" id="tfnCard" hidden>
-    <h2>Waiting for a tax file number</h2>
-    <p class="muted" style="margin:0">They get a reminder with their link on day 28, and hello@bainz.au is told on day 30 if it still hasn't come. Tick Got it once the number is in Xero.</p>
+    <h2>Waiting for a tax file number or super fund</h2>
+    <p class="muted" style="margin:0">Under 18s can start without these. Tax file number: reminder with their link on day 28, hello@bainz.au told on day 30. Super fund: due 14 days after they have their tax file number, reminder that day, hello@bainz.au told 2 days later. Tick Got it once it's in Xero.</p>
     <div class="list" id="tfnList"></div>
   </section>
 
@@ -294,7 +294,8 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
       $('#tfnCard').hidden = !tp.length;
       $('#tfnList').innerHTML = tp.map(function(p){
         var late = Date.now() > Date.parse(p.dueAt);
-        return '<div class="item"><div class="row"><div><b>'+esc(p.name)+'</b><div class="muted">Due '+new Date(p.dueAt).toLocaleDateString('en-AU',{day:'numeric',month:'short'})+(late?' · <span class="err">overdue</span>':'')+'</div></div><button class="btn ghost small" data-tfn="'+esc(p.id)+'">Got it</button></div></div>';
+        var need = p.needTfn && p.needSuper ? 'tax file number + super' : p.needSuper ? 'super fund' : 'tax file number';
+        return '<div class="item"><div class="row"><div><b>'+esc(p.name)+'</b> · '+need+'<div class="muted">Due '+new Date(p.dueAt).toLocaleDateString('en-AU',{day:'numeric',month:'short'})+(late?' · <span class="err">overdue</span>':'')+'</div></div><button class="btn ghost small" data-tfn="'+esc(p.id)+'">Got it</button></div></div>';
       }).join('');
       $('#links').innerHTML = d.links.length ? d.links.map(function(l){
         return '<div class="item"><div class="row"><div><b>'+esc(((l.firstName||'')+' '+(l.lastName||'')).trim()||'New starter')+'</b>'+(l.mode==='existing'?' · <span class="tag">records update</span>':l.mode==='contract'?' · <span class="tag">contract to sign</span>':'')+'<div class="muted">'+(l.email?esc(l.email)+' · ':'')+'sent '+when(l.created)+'</div></div><button class="btn ghost small" data-cancel="'+esc(l.code)+'">Cancel link</button></div></div>';
