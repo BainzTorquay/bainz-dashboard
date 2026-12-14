@@ -18,6 +18,8 @@ p.lead{margin:0 0 1rem;color:var(--mute);font-size:14px}
 button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:9px 14px;cursor:pointer;background:var(--blush);color:var(--mah)}
 button.main{background:var(--mah);color:#fff}
 button.small{padding:4px 9px;font-size:12px;border-radius:8px}
+button.small.set{background:var(--mah);color:#fff;white-space:normal;text-align:right;line-height:1.3}
+button.small.set .wk{color:#F0DACB}
 button:disabled{opacity:.45;cursor:default}
 .msg{font-size:14px;margin:.4rem 0;min-height:1.2em}.msg.bad{color:var(--bad)}.msg.ok{color:var(--ok)}
 .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px;margin:0 0 16px}
@@ -114,7 +116,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
 
   function weekTable(p, c, editable){
     var extraCol = p.extra > 0;
-    var t = '<table' + (editable ? '' : ' class="mini"') + '><thead><tr><th>Week ending</th><th>Connecteam</th>' + (extraCol ? '<th>' + esc(p.extraLabel || 'Extra') + '</th>' : '') + '<th class="hide-sm">Added</th><th>Total</th><th>vs ' + h(p.contract) + '</th>' + (editable ? '<th></th>' : '') + '</tr></thead><tbody>';
+    var t = '<table' + (editable ? '' : ' class="mini"') + '><thead><tr><th>Week ending</th><th>Connecteam</th>' + (extraCol ? '<th>' + esc(p.extraLabel || 'Extra') + '</th>' : '') + '<th>Extra / less</th><th>Total</th><th>vs ' + h(p.contract) + '</th></tr></thead><tbody>';
     c.weeks.forEach(function(w){
       var cls = w.status === 'current' ? 'cur' : w.status === 'future' ? 'fut' : '';
       var vs = w.status === 'done' ? '<span class="' + (w.diff > 0.05 ? 'pos' : w.diff < -0.05 ? 'neg' : '') + '">' + (Math.abs(w.diff) < 0.05 ? '0' : sgn(w.diff)) + '</span>' : (w.status === 'current' ? 'so far' : '');
@@ -122,9 +124,9 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
       t += '<tr class="' + cls + '"><td>Sun ' + d(w.sun) + '<span class="wk">Week ' + w.n + (w.status === 'current' ? ' · this week' : '') + '</span></td>'
         + '<td>' + (w.status === 'future' ? '' : h(w.worked)) + '</td>'
         + (extraCol ? '<td>' + (w.status === 'future' ? '' : '+' + h(w.extra)) + '</td>' : '')
-        + '<td class="hide-sm">' + addTxt + '</td>'
+        + '<td>' + (editable ? '<button class="small' + (w.adj ? ' set' : '') + '" type="button" data-add="' + p.id + '|' + w.mon + '">' + (w.adj ? addTxt : '+ Add') + '</button>' : addTxt) + '</td>'
         + '<td><b>' + (w.total == null ? '' : h(w.total)) + '</b></td><td>' + vs + '</td>'
-        + (editable ? '<td><button class="small" type="button" data-add="' + p.id + '|' + w.mon + '">' + (w.adj ? 'Edit' : 'Add') + '</button></td>' : '') + '</tr>';
+        + '</tr>';
     });
     t += '</tbody></table>';
     return t;
@@ -156,7 +158,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
         p.cycles.slice(1).forEach(function(pc){ out += '<p class="mini"><b>' + d(pc.start) + ' – ' + d(pc.end) + ':</b> ' + summary(p, pc) + '</p>' + weekTable(p, pc, false); });
         out += '</details>';
       }
-      if (p.ctNames.length === 1) out += '<p class="note">Connecteam: ' + esc(p.ctNames[0]) + '. Public holidays and paid leave are not in Connecteam; use Add on that week.</p>';
+      if (p.ctNames.length === 1) out += '<p class="note">Connecteam: ' + esc(p.ctNames[0]) + '. Tap + Add on any week for hours that are not in Connecteam: extra admin, a public holiday, paid leave (or a minus number to take hours off).</p>';
       out += '</section>';
     });
     $('people').innerHTML = out || '<div class="card">No one set up yet. Open Settings below.</div>';
