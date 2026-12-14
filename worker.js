@@ -4668,7 +4668,7 @@ async function obStaffStatus(env) {
   const links = [];
   for (const l of open) {
     const v = await env.TOKENS.get('join:' + l.code, 'json');
-    if (v && v.status !== 'done') links.push({ code: l.code, firstName: v.firstName, lastName: v.lastName || '', email: v.email || '', role: v.role, mode: v.mode || 'new', xeroId: v.xeroId || '', contractTitle: (v.contract && v.contract.title) || '', created: v.created });
+    if (v && v.status !== 'done') links.push({ code: l.code, firstName: v.firstName, lastName: v.lastName || '', email: v.email || '', role: v.role, mode: v.mode || 'new', xeroId: v.xeroId || '', contractTitle: (v.contract && v.contract.title) || '', connecteam: v.connecteam || null, created: v.created });
   }
   return {
     xero: { connected: !!(x && x.access_token), payroll: !!(x && /payroll\.employees/.test(x.scope || '')) },
@@ -4862,6 +4862,7 @@ async function obMakeLink(env, origin, b, via) {
   const email = String(b.email || '').trim().slice(0, 120);
   if (email && !obEmailOk(email)) return { ok: false, error: 'Check the email address.' };
   const rec = { firstName: String(b.firstName || '').trim().slice(0, 40), lastName: String(b.lastName || '').trim().slice(0, 40), email, role: 'all', mode: b.mode === 'existing' ? 'existing' : 'new', xeroId: String(b.xeroId || '').slice(0, 40), via: via || 'staff', created: new Date().toISOString(), status: 'open' };
+  if (b.ct) rec.connecteam = { at: rec.created, userId: b.ct.userId, by: b.ct.by };
   await env.TOKENS.put('join:' + code, JSON.stringify(rec), { expirationTtl: OB_LINK_DAYS * 86400 });
   const list = ((await env.TOKENS.get('staff:links', 'json')) || []).filter((l) => Date.now() - Date.parse(l.created) < OB_LINK_DAYS * 86400000);
   list.unshift({ code, created: rec.created });
@@ -5172,9 +5173,46 @@ async function obStaffRoute(env, request, url, path, manager) {
     if (b.code) { const c = String(b.code).replace(/[^A-Za-z0-9_-]/g, ''); await env.TOKENS.delete('fc:' + c); await fcPendingDrop(env, c); }
     return json({ ok: true });
   }
+  /* 14 Dec 2026: new starter form is sent only to someone picked from Connecteam (owner + manager) */
+  if (path === '/api/staff/ct-people' && request.method === 'GET') {
+    try {
+      const uj = await ctFetch(env, '/users/v1/users?limit=500&userStatus=active');
+      const st = await obStaffStatus(env);
+      const sentTo = {}; for (const l of st.links) if (l.mode === 'new' && l.connecteam && l.connecteam.userId) sentTo[l.connecteam.userId] = l.created;
+      const doneNames = {}; for (const s of st.subs) if (!s.existing && !s.contract) doneNames[String(s.name || '').trim().toLowerCase()] = 1;
+      const people = ((uj.data && uj.data.users) || []).filter((u) => !u.isArchived && (u.firstName || u.lastName)).map((u) => {
+        const name = [u.firstName, u.lastName].filter(Boolean).join(' ').trim();
+        return { id: String(u.userId), firstName: u.firstName || '', lastName: u.lastName || '', email: String(u.email || '').trim().toLowerCase(),
+          state: doneNames[name.toLowerCase()] ? 'done' : sentTo[String(u.userId)] ? 'sent' : '' };
+      }).sort((a, b) => (a.firstName + ' ' + a.lastName).localeCompare(b.firstName + ' ' + b.lastName));
+      return json({ people });
+    } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
+  }
   if (path === '/api/staff/link' && request.method === 'POST') {
     let b = {}; try { b = await request.json(); } catch (e) {}
+    /* 14 Dec 2026 (owner): a new starter's form is only sent once they're set up in Connecteam */
+    if (b.mode !== 'existing') {
+      /* only someone picked from Connecteam's active staff; name comes from Connecteam */
+      const id = String(b.ctUserId || '');
+      if (!id) return json({ ok: false, error: 'Pick them from the Connecteam list first.' }, 400);
+      let u = null;
+      try { const uj = await ctFetch(env, '/users/v1/users?limit=500&userStatus=active'); u = ((uj.data && uj.data.users) || []).find((x) => String(x.userId) === id && !x.isArchived); }
+      catch (e) { return json({ ok: false, error: 'Couldn’t check Connecteam (' + ((e && e.message) || 'failed') + '). Try again.' }, 502); }
+      if (!u) return json({ ok: false, error: 'That person isn’t an active user in Connecteam.' }, 400);
+      b.firstName = u.firstName || b.firstName || ''; b.lastName = u.lastName || '';
+      b.ct = { userId: id, by: manager ? 'manager' : 'owner' };
+    }
     return json(await obMakeLink(env, url.origin, b));
+  }
+  if (path === '/api/staff/link/connecteam' && request.method === 'POST') {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    const code = String(b.code || '');
+    const v = /^[A-Za-z0-9_-]{6,64}$/.test(code) ? await env.TOKENS.get('join:' + code, 'json') : null;
+    if (!v || v.status === 'done') return json({ ok: false, error: 'That link has gone.' }, 404);
+    v.connecteam = { at: new Date().toISOString(), by: manager ? 'manager' : 'owner' };
+    const left = Math.max(60, Math.floor((Date.parse(v.created) + OB_LINK_DAYS * 86400000 - Date.now()) / 1000));
+    await env.TOKENS.put('join:' + code, JSON.stringify(v), { expirationTtl: left });
+    return json({ ok: true });
   }
   if (path === '/api/staff/poster' && request.method === 'GET') {
     return json({ url: url.origin + '/start/' + await obPosterCode(env, false) });

@@ -59,6 +59,7 @@ input[type=file]{font:inherit;font-size:14px;width:100%}
 textarea{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;resize:vertical}
 select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
 .tag{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.btn:disabled{opacity:.4;cursor:not-allowed}
 .grT{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px}
 .grT input{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px}
 .grT .btn{justify-self:start}
@@ -89,11 +90,13 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   <section class="card" id="newCard">
     <h2>Send a new starter their form</h2>
     <form class="form" id="mk">
-      <input type="text" id="fn" placeholder="First name" maxlength="40" autocomplete="off" aria-label="First name">
-      <input type="email" id="em" placeholder="Their email" maxlength="120" autocomplete="off" aria-label="Their email">
+      <p class="full muted" style="margin:0">Set them up in Connecteam first. Only people in Connecteam can be picked here.</p>
+      <select class="pick full" id="ctPick" aria-label="Pick from Connecteam"><option value="">Loading staff from Connecteam…</option></select>
+      <input type="email" id="em" class="full" placeholder="Their email" maxlength="120" autocomplete="off" aria-label="Their email">
+      <input type="hidden" id="fn">
       <div class="actions full">
         <span></span>
-        <button class="btn" type="submit" id="go">Email the form</button>
+        <button class="btn" type="submit" id="go" disabled>Email the form</button>
       </div>
       <div class="err full" id="mkErr" hidden></div>
     </form>
@@ -361,8 +364,13 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
         var need = p.needTfn && p.needSuper ? 'tax file number + super' : p.needSuper ? 'super fund' : 'tax file number';
         return '<div class="item"><div class="row"><div><b>'+esc(p.name)+'</b> · '+need+'<div class="muted">Due '+new Date(p.dueAt).toLocaleDateString('en-AU',{day:'numeric',month:'short'})+(late?' · <span class="err">overdue</span>':'')+'</div></div><button class="btn ghost small" data-tfn="'+esc(p.id)+'">Got it</button></div></div>';
       }).join('');
+      function ctLine(l){
+        if ((l.mode || 'new') !== 'new') return '';
+        if (l.connecteam) return '<div class="muted"><span class="ok">✓ In Connecteam</span>'+(l.connecteam.userId?'':' (checked by '+(l.connecteam.by==='manager'?'manager':'Linda')+')')+'</div>';
+        return '<div style="margin-top:4px"><span class="pill no">Not checked in Connecteam</span> <button class="btn small" data-ct="'+esc(l.code)+'">They’re in Connecteam</button></div>';
+      }
       function linkHtml(l){
-        return '<div class="item"><div class="row"><div><b>'+esc(((l.firstName||'')+' '+(l.lastName||'')).trim()||'New starter')+'</b>'+(l.mode==='existing'?' · <span class="tag">records update</span>':l.mode==='contract'?' · <span class="tag">contract to sign</span>':'')+'<div class="muted">'+(l.email?esc(l.email)+' · ':'')+'sent '+when(l.created)+'</div></div><button class="btn ghost small" data-cancel="'+esc(l.code)+'">Cancel link</button></div></div>';
+        return '<div class="item"><div class="row"><div><b>'+esc(((l.firstName||'')+' '+(l.lastName||'')).trim()||'New starter')+'</b>'+(l.mode==='existing'?' · <span class="tag">records update</span>':l.mode==='contract'?' · <span class="tag">contract to sign</span>':'')+'<div class="muted">'+(l.email?esc(l.email)+' · ':'')+'sent '+when(l.created)+'</div>'+ctLine(l)+'</div><button class="btn ghost small" data-cancel="'+esc(l.code)+'">Cancel link</button></div></div>';
       }
       function kindL(l){ return l.mode==='contract' ? 'c' : l.mode==='existing' ? 'e' : 'n'; }
       var LK = { n: [], c: [], e: [] }; d.links.forEach(function(l){ LK[kindL(l)].push(l); });
@@ -739,19 +747,41 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     var t = $('#indUrl').textContent;
     if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ $('#indCopied').textContent = 'Copied'; });
   });
+  var CTP = [];
+  function ctLoad(keep){
+    fetch('/api/staff/ct-people').then(function(r){ return r.json(); }).then(function(d){
+      var s = $('#ctPick');
+      if (!d.people) { s.innerHTML = '<option value="">'+esc(d.error || 'Couldn’t load staff from Connecteam')+'</option>'; return; }
+      CTP = d.people;
+      var lab = function(p){ return esc((p.firstName+' '+p.lastName).trim()) + (p.state==='done' ? ' (form filled in)' : p.state==='sent' ? ' (form sent)' : ''); };
+      var todo = CTP.filter(function(p){ return !p.state; }), rest = CTP.filter(function(p){ return p.state; });
+      s.innerHTML = '<option value="">Pick from Connecteam…</option>' +
+        (todo.length ? '<optgroup label="Not sent yet">' + todo.map(function(p){ return '<option value="'+esc(p.id)+'">'+lab(p)+'</option>'; }).join('') + '</optgroup>' : '') +
+        (rest.length ? '<optgroup label="Already sent">' + rest.map(function(p){ return '<option value="'+esc(p.id)+'">'+lab(p)+'</option>'; }).join('') + '</optgroup>' : '');
+      if (keep) s.value = keep;
+    }).catch(function(){ $('#ctPick').innerHTML = '<option value="">Couldn’t load staff. Refresh the page.</option>'; });
+  }
+  ctLoad();
+  $('#ctPick').addEventListener('change', function(){
+    var id = this.value, p = CTP.filter(function(x){ return x.id === id; })[0];
+    $('#go').disabled = !p; $('#mkErr').hidden = true;
+    $('#fn').value = p ? p.firstName : '';
+    if (p && p.email) $('#em').value = p.email;
+  });
   $('#mk').addEventListener('submit', function(e){
     e.preventDefault();
     var em = $('#em').value.trim(), err = $('#mkErr'); err.hidden = true;
+    if (!$('#ctPick').value) { err.textContent = 'Pick them from the Connecteam list first.'; err.hidden = false; return; }
     if (MAIL && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { err.textContent = 'Add their email address so the form can be sent.'; err.hidden = false; return; }
     $('#go').disabled = true;
-    post('/api/staff/link',{firstName:$('#fn').value.trim(), email:em}).then(function(d){
-      $('#go').disabled = false;
+    post('/api/staff/link',{firstName:$('#fn').value.trim(), email:em, ctUserId:$('#ctPick').value}).then(function(d){
+      $('#go').disabled = !$('#ctPick').value;
       if (!d.ok) { err.textContent = d.error || 'That didn’t work. Try again.'; err.hidden = false; return; }
       var who = $('#fn').value.trim() || em;
       if (d.emailed) $('#outMsg').innerHTML = '<span class="ok">Sent to ' + esc(em) + '.</span> Their personal link is below if you also want to text it.';
       else if (em && d.emailError) $('#outMsg').innerHTML = '<span class="err">The email didn’t send (' + esc(d.emailError) + ').</span> Copy the link and send it yourself.';
       else $('#outMsg').textContent = 'Text or email this link to ' + (who || 'them') + '. It works once and expires in 30 days.';
-      $('#url').textContent = d.url; $('#out').hidden = false; $('#copied').textContent=''; $('#fn').value=''; $('#em').value=''; load();
+      $('#url').textContent = d.url; $('#out').hidden = false; $('#copied').textContent=''; $('#fn').value=''; $('#em').value=''; $('#ctPick').value = ''; $('#go').disabled = true; load(); ctLoad();
     }).catch(function(){ $('#go').disabled = false; err.textContent = 'That didn’t work. Try again.'; err.hidden = false; });
   });
   $('#copy').addEventListener('click', function(){
@@ -763,6 +793,7 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   function selectUrl(){ var r=document.createRange(); r.selectNodeContents($('#url')); var s=getSelection(); s.removeAllRanges(); s.addRange(r); $('#copied').textContent='Selected: press copy'; }
   document.addEventListener('click', function(e){
     var c = e.target.closest('[data-cancel]'); if (c) post('/api/staff/link/cancel',{code:c.getAttribute('data-cancel')}).then(load);
+    var ct = e.target.closest('[data-ct]'); if (ct) { ct.disabled = true; post('/api/staff/link/connecteam',{code:ct.getAttribute('data-ct')}).then(load); }
     var t = e.target.closest('[data-tfn]'); if (t) post('/api/staff/tfn-done',{id:t.getAttribute('data-tfn')}).then(load);
     var xr = e.target.closest('[data-xretry]');
     if (xr) {
