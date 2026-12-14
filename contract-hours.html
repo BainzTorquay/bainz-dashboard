@@ -57,7 +57,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
 .pset label{font-size:12px;color:var(--mute);display:grid;gap:3px}
 .pset input{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
 .note{font-size:13px;color:var(--mute);margin:10px 0 0}
-@media (max-width:560px){.hide-sm{display:none}td,th{padding:7px 4px}.big b{font-size:19px}}
+@media (max-width:560px){.hide-sm{display:none}td,th{padding:7px 3px;font-size:13px}th{font-size:10px}.big b{font-size:19px}}
 </style>
 </head>
 <body>
@@ -116,8 +116,10 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
 
   function weekTable(p, c, editable){
     var extraCol = p.extra > 0;
-    var t = '<table' + (editable ? '' : ' class="mini"') + '><thead><tr><th>Week ending</th><th>Connecteam</th>' + (extraCol ? '<th>' + esc(p.extraLabel || 'Extra') + '</th>' : '') + '<th>Extra / less</th><th>Total</th><th>vs ' + h(p.contract) + '</th></tr></thead><tbody>';
+    var t = '<table' + (editable ? '' : ' class="mini"') + '><thead><tr><th>Week ending</th><th>Connecteam</th>' + (extraCol ? '<th>' + esc(p.extraLabel || 'Extra') + '</th>' : '') + '<th>Extra / less</th><th>Total</th><th>vs ' + h(p.contract) + '</th><th>Balance</th></tr></thead><tbody>';
+    var run = 0;
     c.weeks.forEach(function(w){
+      if (w.status === 'done') run += w.diff;
       var cls = w.status === 'current' ? 'cur' : w.status === 'future' ? 'fut' : '';
       var vs = w.status === 'done' ? '<span class="' + (w.diff > 0.05 ? 'pos' : w.diff < -0.05 ? 'neg' : '') + '">' + (Math.abs(w.diff) < 0.05 ? '0' : sgn(w.diff)) + '</span>' : (w.status === 'current' ? 'so far' : '');
       var addTxt = w.adj ? sgn(w.adj.h) + (w.adj.why ? ' <span class="wk">' + esc(w.adj.why) + '</span>' : '') : '';
@@ -126,7 +128,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
         + (extraCol ? '<td>' + (w.status === 'future' ? '' : '+' + h(w.extra)) + '</td>' : '')
         + '<td>' + (editable ? '<button class="small' + (w.adj ? ' set' : '') + '" type="button" data-add="' + p.id + '|' + w.mon + '">' + (w.adj ? addTxt : '+ Add') + '</button>' : addTxt) + '</td>'
         + '<td><b>' + (w.total == null ? '' : h(w.total)) + '</b></td><td>' + vs + '</td>'
-        + '</tr>';
+        + '<td>' + (w.status === 'done' ? '<b class="' + (run > 0.05 ? 'pos' : run < -0.05 ? 'neg' : '') + '">' + (Math.abs(run) < 0.05 ? '0' : sgn(run)) + '</b>' : '') + '</td></tr>';
     });
     t += '</tbody></table>';
     return t;
@@ -146,8 +148,8 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
         + '<span class="sub">' + h(p.contract) + ' h/week · cycle ' + d(c.start) + ' – ' + d(c.end) + '</span></div>';
       if (!p.ctNames.length) out += '<p class="msg bad">No one in Connecteam matches "' + esc(p.match) + '". Check the name in Settings.</p>';
       else if (p.ctNames.length > 1) out += '<p class="msg bad">More than one person in Connecteam matches "' + esc(p.match) + '" (' + p.ctNames.map(esc).join(', ') + '). Use the full name in Settings.</p>';
-      out += '<div class="big"><div>' + (curW ? 'Week ' + curW.n + ' of 4' : (c.finished ? 'Cycle done' : 'Not started')) + '<b>' + h(c.soFar) + ' <span style="font-size:14px;color:var(--mute)">of ' + h(c.target) + ' h</span></b></div>'
-        + '<div>After full weeks<b class="' + (bal > 0.05 ? 'ok' : bal < -0.05 ? 'bad' : '') + '">' + (c.doneWeeks ? (Math.abs(bal) < 0.05 ? 'On track' : sgn(bal) + ' h') : '–') + '</b></div>'
+      out += '<div class="big"><div>Balance after ' + (c.doneWeeks ? c.doneWeeks + ' closed week' + (c.doneWeeks > 1 ? 's' : '') : 'closed weeks') + '<b class="' + (bal > 0.05 ? 'ok' : bal < -0.05 ? 'bad' : '') + '">' + (c.doneWeeks ? (Math.abs(bal) < 0.05 ? 'Spot on' : sgn(bal) + ' h ' + (bal > 0 ? 'ahead' : 'behind')) : 'No closed weeks yet') + '</b></div>'
+        + '<div>' + (curW ? 'Week ' + curW.n + ' of 4, hours so far' : (c.finished ? 'Cycle done' : 'Not started')) + '<b>' + h(c.soFar) + ' <span style="font-size:14px;color:var(--mute)">of ' + h(c.target) + ' h</span></b></div>'
         + '<div>Still to do<b>' + (c.left > 0 ? h(c.left) + ' h' : '0 h') + '</b></div></div>'
         + '<div class="prog" title="Bar: hours so far. Line: contract hours to the end of this week."><div class="fill" style="width:' + pct + '%"></div>' + (c.finished ? '' : '<div class="exp" style="left:calc(' + expPct + '% - 1px)"></div>') + '</div>'
         + '<div class="legend">Bar: hours so far · line: ' + h(p.contract * doneOrCur) + ' h, the contract to the end of ' + (curW ? 'this week' : 'the cycle') + '</div>'
@@ -172,7 +174,7 @@ summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
     var p = DATA.people.filter(function(x){ return x.id === k[0]; })[0];
     var a = (DATA.cfg.adj[k[0]] || {})[k[1]] || { h: '', why: '' };
     var row = document.createElement('tr'); row.className = 'addrow';
-    row.innerHTML = '<td colspan="7">Add hours to week ending ' + d(addDays(k[1], 6)) + ' (use minus to take off): '
+    row.innerHTML = '<td colspan="8">Add hours to week ending ' + d(addDays(k[1], 6)) + ' (use minus to take off): '
       + '<input type="number" step="0.25" inputmode="decimal" class="hh" value="' + esc(a.h) + '" placeholder="hours"> '
       + '<input type="text" class="why" maxlength="60" value="' + esc(a.why) + '" placeholder="Why, e.g. public holiday"> '
       + '<button class="small" type="button" data-save="1">Save</button> ' + (a.h ? '<button class="small" type="button" data-clear="1">Remove</button>' : '') + '</td>';
