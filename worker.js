@@ -5147,7 +5147,35 @@ async function obStaffRoute(env, request, url, path, manager) {
     } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
   }
   /* Staff t-shirts (11 Dec 2026): owner and manager */
-  if (path === '/api/staff/tshirts' && request.method === 'GET') return json({ list: (await env.TOKENS.get('ts:list', 'json')) || [], price: TS_PRICE, sizes: TS_SIZES });
+  if (path === '/api/staff/tshirts' && request.method === 'GET') {
+    const list = (await env.TOKENS.get('ts:list', 'json')) || [];
+    /* 14 Dec 2026 (owner): who in Connecteam (active) hasn't answered yet, so she can contact them */
+    let notReplied = null, unmatched = [], ctError = '';
+    try {
+      const uj = await ctFetch(env, '/users/v1/users?limit=500&userStatus=active');
+      const users = ((uj.data && uj.data.users) || []).filter((u) => !u.isArchived && (u.firstName || u.lastName));
+      const lc = (v) => String(v || '').trim().toLowerCase();
+      const used = {};
+      const matchOf = (u) => {
+        const f = lc(u.firstName), l = lc(u.lastName);
+        let m = list.find((x) => !used[x.id] && lc(x.firstName) === f && lc(x.lastName) === l);
+        if (!m) m = list.find((x) => !used[x.id] && lc(x.firstName) === f && l && lc(x.lastName).charAt(0) === l.charAt(0));
+        if (!m && users.filter((v) => lc(v.firstName) === f).length === 1) {
+          const c = list.filter((x) => !used[x.id] && lc(x.firstName) === f); if (c.length === 1) m = c[0];
+        }
+        return m;
+      };
+      notReplied = [];
+      for (const u of users) {
+        const m = matchOf(u);
+        if (m) { used[m.id] = 1; continue; }
+        notReplied.push({ firstName: u.firstName || '', lastName: u.lastName || '', phone: String(u.phoneNumber || '').trim(), email: String(u.email || '').trim() });
+      }
+      notReplied.sort((a, b) => (a.firstName + ' ' + a.lastName).localeCompare(b.firstName + ' ' + b.lastName));
+      unmatched = list.filter((x) => !used[x.id]).map((x) => x.firstName + ' ' + x.lastName);
+    } catch (e) { ctError = 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').'; }
+    return json({ list, price: TS_PRICE, sizes: TS_SIZES, notReplied, unmatched, ctError });
+  }
   if (path === '/api/staff/tshirts/remove' && request.method === 'POST') {
     let b = {}; try { b = await request.json(); } catch (e) {}
     const list = ((await env.TOKENS.get('ts:list', 'json')) || []).filter((x) => x.id !== String(b.id || ''));
