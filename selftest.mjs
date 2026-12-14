@@ -26,6 +26,7 @@ const files = {
   'gi.html': '<!-- EOF gi.html -->',
   'artists.html': '<!-- EOF artists.html -->',
   'tshirts.html': '<!-- EOF tshirts.html -->',
+  'contract-hours.html': '<!-- EOF contract-hours.html -->',
   'wrangler.toml': '# EOF wrangler.toml'
 };
 for (const [f, marker] of Object.entries(files)) {

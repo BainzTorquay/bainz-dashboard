@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Contract hours</title>
+<style>
+:root{--cream:#FDF7EE;--blush:#F0DACB;--mah:#6B1A1A;--ink:#0D0D0D;--mute:#8C8075;--line:rgba(13,13,13,.09);--ok:#2E6B3A;--bad:#B3261E;--okbg:#E3F0E5;--badbg:#F8E1DF}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--cream);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:820px;margin:0 auto;padding:20px 16px 60px}
+a{color:var(--mah)}
+h1{font-size:24px;margin:.2rem 0 .2rem;color:var(--mah)}
+p.lead{margin:0 0 1rem;color:var(--mute);font-size:14px}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:0 0 1rem;font-size:13px;color:var(--mute)}
+button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:9px 14px;cursor:pointer;background:var(--blush);color:var(--mah)}
+button.main{background:var(--mah);color:#fff}
+button.small{padding:4px 9px;font-size:12px;border-radius:8px}
+button:disabled{opacity:.45;cursor:default}
+.msg{font-size:14px;margin:.4rem 0;min-height:1.2em}.msg.bad{color:var(--bad)}.msg.ok{color:var(--ok)}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px;margin:0 0 16px}
+.ch{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ch h2{margin:0;font-size:20px;color:var(--mah)}
+.ch .sub{font-size:13px;color:var(--mute)}
+.tag{font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:var(--blush);color:var(--mah);margin-left:6px;vertical-align:2px}
+.big{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0 8px}
+.big div{font-size:12px;color:var(--mute)}
+.big b{display:block;font-size:22px;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.2}
+.big b.ok{color:var(--ok)}.big b.bad{color:var(--bad)}
+.prog{position:relative;height:12px;border-radius:6px;background:#F1ECE6;margin:6px 0 4px;overflow:visible}
+.prog .fill{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--mah)}
+.prog .exp{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}
+.legend{font-size:12px;color:var(--mute);margin:0 0 10px}
+.say{font-size:14px;margin:6px 0 10px;padding:9px 12px;border-radius:10px;background:var(--cream)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);text-align:right;font-weight:600;padding:6px 6px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+td{text-align:right;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+tr.cur td{background:#FFF6EC}
+tr.fut td{color:var(--mute)}
+td .wk{display:block;font-size:11px;color:var(--mute)}
+.pos{color:var(--ok);font-weight:600}.neg{color:var(--bad);font-weight:600}
+.addrow td{background:var(--cream);white-space:normal}
+.addrow input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;width:80px}
+.addrow input.why{width:170px}
+.days{font-size:11px;color:var(--mute);display:block}
+details{margin-top:10px}
+summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mah)}
+.mini{font-size:13px;margin-top:8px}
+.mini td,.mini th{padding:5px 6px}
+.set{display:grid;gap:12px}
+.pset{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.pset label{font-size:12px;color:var(--mute);display:grid;gap:3px}
+.pset input{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;width:100%}
+.note{font-size:13px;color:var(--mute);margin:10px 0 0}
+@media (max-width:560px){.hide-sm{display:none}td,th{padding:7px 4px}.big b{font-size:19px}}
+</style>
+</head>
+<body>
+<main>
+<p><a href="/">&larr; Home</a></p>
+<h1>Contract hours</h1>
+<p class="lead">Where each contracted person is at in their 4-week cycle. Hours come from Connecteam timesheets (paid hours), plus any fixed weekly extra and anything you add for a week.</p>
+<div class="bar"><button id="refresh" type="button">Refresh from Connecteam</button><span id="when"></span></div>
+<div class="msg" id="msg"></div>
+<div id="people"></div>
+
+<div class="card">
+  <details id="setBox">
+    <summary>Settings: people, contract hours, cycle start</summary>
+    <div class="set" id="set"></div>
+    <p class="note">Connecteam name: first name matches any surname (e.g. "Tyler"). Use the full name if two people share a first name. Cycle week 1: any date in the first week of a cycle; it repeats every 4 weeks from there.</p>
+    <div class="bar" style="margin-top:10px"><button type="button" id="addP">Add person</button><button type="button" class="main" id="saveSet">Save settings</button><span class="msg" id="setMsg"></span></div>
+  </details>
+</div>
+</main>
+<script>
+(function(){
+  var DATA = null;
+  var $ = function(id){ return document.getElementById(id); };
+  var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function d(s){ var p = s.split('-'); return +p[2] + ' ' + MON[+p[1]-1]; }
+  function h(x){ if (x == null) return '–'; var r = Math.round(x * 10) / 10; return (r % 1 ? r.toFixed(1) : String(r)); }
+  function sgn(x){ var r = Math.round(x * 10) / 10; return (r > 0 ? '+' : r < 0 ? '−' : '') + h(Math.abs(r)); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+  function load(refresh){
+    $('msg').className = 'msg'; $('msg').textContent = 'Loading…';
+    $('refresh').disabled = true;
+    fetch('/api/contract-hours' + (refresh ? '?refresh=1' : ''), { credentials: 'same-origin' })
+      .then(function(r){ if (r.status === 401) { location.href = '/'; throw new Error('auth'); } return r.json(); })
+      .then(function(j){
+        DATA = j; $('refresh').disabled = false;
+        $('msg').textContent = j.ctError || ''; $('msg').className = j.ctError ? 'msg bad' : 'msg';
+        $('when').textContent = j.fetchedAt ? 'Connecteam read ' + new Date(j.fetchedAt).toLocaleString('en-AU', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+        render(); renderSettings();
+      })
+      .catch(function(e){ $('refresh').disabled = false; if (e.message !== 'auth') { $('msg').className = 'msg bad'; $('msg').textContent = 'Could not load. Try Refresh.'; } });
+  }
+
+  function summary(p, c){
+    var parts = [];
+    if (c.finished) {
+      var diff = c.soFar - c.target;
+      return 'Cycle finished: ' + h(c.soFar) + ' h of ' + h(c.target) + ' h (' + (Math.abs(diff) < 0.05 ? 'spot on' : (diff > 0 ? h(diff) + ' h over' : h(-diff) + ' h under')) + ').';
+    }
+    if (c.doneWeeks) parts.push('After ' + c.doneWeeks + ' full week' + (c.doneWeeks > 1 ? 's' : '') + ' ' + (Math.abs(c.doneBalance) < 0.05 ? 'exactly on contract' : (c.doneBalance > 0 ? h(c.doneBalance) + ' h ahead' : h(-c.doneBalance) + ' h behind')) + '.');
+    if (c.left > 0.05) parts.push('Needs ' + h(c.left) + ' h more by ' + d(c.end) + ' (about ' + h(c.left / c.weeksLeft) + ' h/week for the ' + (c.weeksLeft === 1 ? 'last week' : c.weeksLeft + ' weeks left') + (c.weeks.some(function(w){ return w.status === 'current'; }) ? ', this week included' : '') + ').');
+    else parts.push('Already has the full ' + h(c.target) + ' h for this cycle' + (c.left < -0.05 ? ' (' + h(-c.left) + ' h over)' : '') + '.');
+    return parts.join(' ');
+  }
+
+  function weekTable(p, c, editable){
+    var extraCol = p.extra > 0;
+    var t = '<table' + (editable ? '' : ' class="mini"') + '><thead><tr><th>Week ending</th><th>Connecteam</th>' + (extraCol ? '<th>' + esc(p.extraLabel || 'Extra') + '</th>' : '') + '<th class="hide-sm">Added</th><th>Total</th><th>vs ' + h(p.contract) + '</th>' + (editable ? '<th></th>' : '') + '</tr></thead><tbody>';
+    c.weeks.forEach(function(w){
+      var cls = w.status === 'current' ? 'cur' : w.status === 'future' ? 'fut' : '';
+      var vs = w.status === 'done' ? '<span class="' + (w.diff > 0.05 ? 'pos' : w.diff < -0.05 ? 'neg' : '') + '">' + (Math.abs(w.diff) < 0.05 ? '0' : sgn(w.diff)) + '</span>' : (w.status === 'current' ? 'so far' : '');
+      var addTxt = w.adj ? sgn(w.adj.h) + (w.adj.why ? ' <span class="wk">' + esc(w.adj.why) + '</span>' : '') : '';
+      t += '<tr class="' + cls + '"><td>Sun ' + d(w.sun) + '<span class="wk">Week ' + w.n + (w.status === 'current' ? ' · this week' : '') + '</span></td>'
+        + '<td>' + (w.status === 'future' ? '' : h(w.worked)) + '</td>'
+        + (extraCol ? '<td>' + (w.status === 'future' ? '' : '+' + h(w.extra)) + '</td>' : '')
+        + '<td class="hide-sm">' + addTxt + '</td>'
+        + '<td><b>' + (w.total == null ? '' : h(w.total)) + '</b></td><td>' + vs + '</td>'
+        + (editable ? '<td><button class="small" type="button" data-add="' + p.id + '|' + w.mon + '">' + (w.adj ? 'Edit' : 'Add') + '</button></td>' : '') + '</tr>';
+    });
+    t += '</tbody></table>';
+    return t;
+  }
+
+  function render(){
+    var out = '';
+    DATA.people.forEach(function(p){
+      var c = p.cycles[0];
+      if (!c) return;
+      var pct = Math.min(100, c.soFar / c.target * 100);
+      var doneOrCur = c.weeks.filter(function(w){ return w.status !== 'future'; }).length;
+      var expPct = Math.min(100, doneOrCur / 4 * 100);
+      var bal = c.doneBalance;
+      var curW = c.weeks.filter(function(w){ return w.status === 'current'; })[0];
+      out += '<section class="card"><div class="ch"><h2>' + esc(p.label) + (p.note ? '<span class="tag">' + esc(p.note) + '</span>' : '') + '</h2>'
+        + '<span class="sub">' + h(p.contract) + ' h/week · cycle ' + d(c.start) + ' – ' + d(c.end) + '</span></div>';
+      if (!p.ctNames.length) out += '<p class="msg bad">No one in Connecteam matches "' + esc(p.match) + '". Check the name in Settings.</p>';
+      else if (p.ctNames.length > 1) out += '<p class="msg bad">More than one person in Connecteam matches "' + esc(p.match) + '" (' + p.ctNames.map(esc).join(', ') + '). Use the full name in Settings.</p>';
+      out += '<div class="big"><div>' + (curW ? 'Week ' + curW.n + ' of 4' : (c.finished ? 'Cycle done' : 'Not started')) + '<b>' + h(c.soFar) + ' <span style="font-size:14px;color:var(--mute)">of ' + h(c.target) + ' h</span></b></div>'
+        + '<div>After full weeks<b class="' + (bal > 0.05 ? 'ok' : bal < -0.05 ? 'bad' : '') + '">' + (c.doneWeeks ? (Math.abs(bal) < 0.05 ? 'On track' : sgn(bal) + ' h') : '–') + '</b></div>'
+        + '<div>Still to do<b>' + (c.left > 0 ? h(c.left) + ' h' : '0 h') + '</b></div></div>'
+        + '<div class="prog" title="Bar: hours so far. Line: contract hours to the end of this week."><div class="fill" style="width:' + pct + '%"></div>' + (c.finished ? '' : '<div class="exp" style="left:calc(' + expPct + '% - 1px)"></div>') + '</div>'
+        + '<div class="legend">Bar: hours so far · line: ' + h(p.contract * doneOrCur) + ' h, the contract to the end of ' + (curW ? 'this week' : 'the cycle') + '</div>'
+        + '<div class="say">' + summary(p, c) + '</div>'
+        + weekTable(p, c, true);
+      if (p.cycles.length > 1) {
+        out += '<details><summary>Earlier cycles</summary>';
+        p.cycles.slice(1).forEach(function(pc){ out += '<p class="mini"><b>' + d(pc.start) + ' – ' + d(pc.end) + ':</b> ' + summary(p, pc) + '</p>' + weekTable(p, pc, false); });
+        out += '</details>';
+      }
+      if (p.ctNames.length === 1) out += '<p class="note">Connecteam: ' + esc(p.ctNames[0]) + '. Public holidays and paid leave are not in Connecteam; use Add on that week.</p>';
+      out += '</section>';
+    });
+    $('people').innerHTML = out || '<div class="card">No one set up yet. Open Settings below.</div>';
+  }
+
+  $('people').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-add]'); if (!b) return;
+    var tr = b.closest('tr');
+    if (tr.nextSibling && tr.nextSibling.className === 'addrow') { tr.parentNode.removeChild(tr.nextSibling); return; }
+    var k = b.getAttribute('data-add').split('|');
+    var p = DATA.people.filter(function(x){ return x.id === k[0]; })[0];
+    var a = (DATA.cfg.adj[k[0]] || {})[k[1]] || { h: '', why: '' };
+    var row = document.createElement('tr'); row.className = 'addrow';
+    row.innerHTML = '<td colspan="7">Add hours to week ending ' + d(addDays(k[1], 6)) + ' (use minus to take off): '
+      + '<input type="number" step="0.25" inputmode="decimal" class="hh" value="' + esc(a.h) + '" placeholder="hours"> '
+      + '<input type="text" class="why" maxlength="60" value="' + esc(a.why) + '" placeholder="Why, e.g. public holiday"> '
+      + '<button class="small" type="button" data-save="1">Save</button> ' + (a.h ? '<button class="small" type="button" data-clear="1">Remove</button>' : '') + '</td>';
+    tr.parentNode.insertBefore(row, tr.nextSibling);
+    row.querySelector('.hh').focus();
+    function send(hv, why){
+      row.querySelectorAll('button').forEach(function(x){ x.disabled = true; });
+      fetch('/api/contract-hours/adjust', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: p.id, mon: k[1], h: hv, why: why }) })
+        .then(function(r){ return r.json(); }).then(function(j){ if (!j.ok) throw new Error(); load(false); })
+        .catch(function(){ $('msg').className = 'msg bad'; $('msg').textContent = 'Could not save. Try again.'; row.querySelectorAll('button').forEach(function(x){ x.disabled = false; }); });
+    }
+    row.querySelector('[data-save]').onclick = function(){ send(parseFloat(row.querySelector('.hh').value) || 0, row.querySelector('.why').value); };
+    var cl = row.querySelector('[data-clear]'); if (cl) cl.onclick = function(){ send(0, ''); };
+  });
+  function addDays(s, n){ var x = new Date(s + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
+
+  function personFields(p){
+    var wk1 = p.cycleStart ? addDays(p.cycleStart, 6) : '';
+    return '<div class="pset" data-id="' + esc(p.id || '') + '">'
+      + '<label>Name on this page<input class="f-label" value="' + esc(p.label) + '"></label>'
+      + '<label>Connecteam name<input class="f-match" value="' + esc(p.match) + '"></label>'
+      + '<label>Contract hours a week<input class="f-contract" type="number" step="0.5" value="' + esc(p.contract) + '"></label>'
+      + '<label>Extra hours every week (not in Connecteam)<input class="f-extra" type="number" step="0.25" value="' + esc(p.extra) + '"></label>'
+      + '<label>Extra hours are for<input class="f-extraLabel" value="' + esc(p.extraLabel) + '" placeholder="e.g. Admin from home"></label>'
+      + '<label>Cycle week 1 ends (Sunday)<input class="f-cycle" type="date" value="' + esc(wk1) + '"></label>'
+      + '<label>Note<input class="f-note" value="' + esc(p.note) + '" placeholder="e.g. On WorkCover"></label>'
+      + '<label>&nbsp;<button type="button" class="small" data-del="1">Remove person</button></label></div>';
+  }
+  function renderSettings(){
+    $('set').innerHTML = DATA.cfg.people.map(personFields).join('');
+  }
+  $('set').addEventListener('click', function(e){ if (e.target.closest('[data-del]')) e.target.closest('.pset').remove(); });
+  $('addP').onclick = function(){
+    var div = document.createElement('div');
+    div.innerHTML = personFields({ label: '', match: '', contract: 38, extra: 0, extraLabel: '', cycleStart: (DATA.cfg.people[0] || {}).cycleStart || '', note: '' });
+    $('set').appendChild(div.firstChild);
+  };
+  $('saveSet').onclick = function(){
+    var people = [].map.call(document.querySelectorAll('.pset'), function(el){
+      var g = function(c){ return el.querySelector('.f-' + c).value; };
+      return { id: el.getAttribute('data-id'), label: g('label'), match: g('match'), contract: parseFloat(g('contract')), extra: parseFloat(g('extra')) || 0, extraLabel: g('extraLabel'), cycleStart: g('cycle'), note: g('note') };
+    });
+    $('saveSet').disabled = true; $('setMsg').className = 'msg'; $('setMsg').textContent = 'Saving…';
+    fetch('/api/contract-hours/config', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ people: people, adj: DATA.cfg.adj }) })
+      .then(function(r){ return r.json(); }).then(function(j){
+        $('saveSet').disabled = false;
+        if (!j.ok) { $('setMsg').className = 'msg bad'; $('setMsg').textContent = j.error || 'Could not save.'; return; }
+        $('setMsg').className = 'msg ok'; $('setMsg').textContent = 'Saved.'; load(false);
+      }).catch(function(){ $('saveSet').disabled = false; $('setMsg').className = 'msg bad'; $('setMsg').textContent = 'Could not save.'; });
+  };
+  $('refresh').onclick = function(){ load(true); };
+  load(false);
+})();
+</script>
+</body>
+</html>
+<!-- EOF contract-hours.html -->

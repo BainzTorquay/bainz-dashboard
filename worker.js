@@ -55,6 +55,7 @@ import foodcertHtml from './foodcert.html';
 import giHtml from './gi.html';
 import artistsHtml from './artists.html';
 import tshirtsHtml from './tshirts.html';
+import contractHoursHtml from './contract-hours.html';
 
 /* ----------------------------------------------------------------------------
    Provider adapters - THE PART YOU BUILD.
@@ -6226,6 +6227,172 @@ async function giRoute(env, request, path) {
   return htmlResponse(giHtml.replace('/*__BOOT__*/null', JSON.stringify(boot).replace(/</g, '\\u003c')));
 }
 
+/* ----------------------------------------------------------------------------
+   Contract hours (14 Dec 2026, owner): staff on contract hours averaged over a
+   4-week cycle. Hours worked = Connecteam timesheet paid hours (payItems hours,
+   same as the check page) per Mon-Sun week, plus a fixed weekly extra (Tyler: 3 h
+   admin from home, paid as operational wages so not in Connecteam), plus any
+   hours the owner types in for a week (leave, public holiday). Read-only.
+   Owner, 14 Dec 2026: Tyler 35 h; Rebecca and Michael full time (38 h assumed,
+   editable); the week ending Sun 6 Dec 2026 is week 1 of a 4-week cycle.
+---------------------------------------------------------------------------- */
+const CH_DEFAULT = {
+  people: [
+    { id: 'tyler', label: 'Tyler', match: 'Tyler', contract: 35, extra: 3, extraLabel: 'Admin from home', cycleStart: '2026-11-30', note: '' },
+    { id: 'rebecca', label: 'Rebecca', match: 'Rebecca', contract: 38, extra: 0, extraLabel: '', cycleStart: '2026-11-30', note: '' },
+    { id: 'michael', label: 'Michael', match: 'Michael Kaufman', contract: 38, extra: 0, extraLabel: '', cycleStart: '2026-11-30', note: 'On WorkCover' }
+  ],
+  adj: {}   /* { personId: { Monday: { h, why } } } */
+};
+const CH_PREV_CYCLES = 2;
+function chMondayOf(d) { const dow = (new Date(d + 'T12:00:00Z').getUTCDay() + 6) % 7; return addDay(d, -dow); }
+function chNameMatches(name, match) {
+  const n = String(name || '').trim().toLowerCase(), k = String(match || '').trim().toLowerCase();
+  return !!n && !!k && (n === k || n.startsWith(k + ' ') || k.startsWith(n + ' '));
+}
+async function chConfig(env) {
+  const raw = await env.TOKENS.get('ch:cfg');
+  if (raw) { try { const c = JSON.parse(raw); if (c && Array.isArray(c.people)) { c.adj = c.adj || {}; return c; } } catch (e) {} }
+  return JSON.parse(JSON.stringify(CH_DEFAULT));
+}
+function chClean(body) {
+  const num = (v, lo, hi, d) => { const x = Number(v); return isFinite(x) ? Math.max(lo, Math.min(hi, Math.round(x * 100) / 100)) : d; };
+  const str = (v, n) => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, n);
+  const people = [];
+  const seen = {};
+  for (const p of (Array.isArray(body.people) ? body.people : []).slice(0, 20)) {
+    const label = str(p.label, 40), match = str(p.match, 60);
+    if (!label || !match) continue;
+    let id = str(p.id, 40).toLowerCase().replace(/[^a-z0-9-]/g, '') || label.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    while (seen[id]) id += '-2';
+    seen[id] = 1;
+    const cs = /^\d{4}-\d{2}-\d{2}$/.test(p.cycleStart || '') ? chMondayOf(p.cycleStart) : '2026-11-30';
+    people.push({ id: id, label: label, match: match, contract: num(p.contract, 0, 80, 38), extra: num(p.extra, 0, 40, 0), extraLabel: str(p.extraLabel, 40), cycleStart: cs, note: str(p.note, 80) });
+  }
+  const adj = {};
+  const src = body.adj && typeof body.adj === 'object' ? body.adj : {};
+  for (const p of people) {
+    const a = src[p.id]; if (!a || typeof a !== 'object') continue;
+    for (const [mon, v] of Object.entries(a)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(mon)) continue;
+      const h = num(v && v.h, -80, 80, 0);
+      if (!h) continue;
+      adj[p.id] = adj[p.id] || {};
+      adj[p.id][chMondayOf(mon)] = { h: h, why: str(v && v.why, 60) };
+    }
+  }
+  return { people: people, adj: adj };
+}
+
+/* hours per Connecteam user per day for a..b: { userId: { 'YYYY-MM-DD': h } } */
+async function ctHoursByUserDay(env, a, b) {
+  const clocks = await ctClocks(env);
+  const out = {};
+  for (let s = a; s <= b; s = addDay(s, 45)) {
+    let e = addDay(s, 44); if (e > b) e = b;
+    for (const c of clocks) {
+      const j = await ctFetch(env, '/time-clock/v1/time-clocks/' + c.id + '/timesheet?startDate=' + s + '&endDate=' + e);
+      for (const u of ((j.data && j.data.users) || [])) {
+        for (const d of (u.dailyRecords || [])) {
+          const dk = typeof d.date === 'string' ? d.date.slice(0, 10) : null;
+          if (!dk) continue;
+          let h = 0;
+          if ((d.payItems || []).length) for (const it of d.payItems) h += typeof it.hours === 'number' ? it.hours : 0;
+          else h = typeof d.dailyTotalWorkHours === 'number' ? d.dailyTotalWorkHours : (typeof d.dailyTotalHours === 'number' ? d.dailyTotalHours : 0);
+          if (!h) continue;
+          out[u.userId] = out[u.userId] || {};
+          out[u.userId][dk] = (out[u.userId][dk] || 0) + h;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+async function apiContractHours(env, url) {
+  const cfg = await chConfig(env);
+  const today = tradingDay(Date.now(), 'Australia/Melbourne', 0);
+  const thisMon = chMondayOf(today);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  /* cycles to show per person: the current one + up to CH_PREV_CYCLES before it, never before cycleStart */
+  const plan = cfg.people.map((p) => {
+    const k = Math.floor((Date.parse(thisMon) - Date.parse(p.cycleStart)) / (28 * 864e5));
+    const cur = k < 0 ? 0 : k;
+    const starts = [];
+    for (let i = cur; i >= Math.max(0, cur - CH_PREV_CYCLES); i--) starts.push(addDay(p.cycleStart, 28 * i));
+    return { p: p, starts: starts };
+  });
+  let from = today;
+  for (const x of plan) for (const s of x.starts) if (s < from) from = s;
+  const cacheKey = 'chcache:' + from + '|' + today;
+  let hrs = null, names = null, fetchedAt = null;
+  if (url.searchParams.get('refresh') !== '1') {
+    const c = await env.TOKENS.get(cacheKey);
+    if (c) { try { const o = JSON.parse(c); hrs = o.hrs; names = o.names; fetchedAt = o.at; } catch (e) {} }
+  }
+  let ctError = null;
+  if (!hrs) {
+    try {
+      names = await ctUserNames(env);
+      hrs = from <= today ? await ctHoursByUserDay(env, from, today) : {};
+      fetchedAt = new Date().toISOString();
+      await env.TOKENS.put(cacheKey, JSON.stringify({ hrs: hrs, names: names, at: fetchedAt }), { expirationTtl: 1800 });
+    } catch (e) { ctError = 'Could not read Connecteam just now (' + (e.message || 'error') + ').'; hrs = {}; names = names || {}; }
+  }
+  const people = plan.map(({ p, starts }) => {
+    const uids = Object.keys(names || {}).filter((id) => chNameMatches(names[id], p.match));
+    const ctNames = uids.map((id) => names[id]);
+    const dayHours = (d) => uids.reduce((s, id) => s + ((hrs[id] && hrs[id][d]) || 0), 0);
+    const adj = cfg.adj[p.id] || {};
+    const cycles = starts.map((cs, ci) => {
+      const weeks = [];
+      for (let w = 0; w < 4; w++) {
+        const mon = addDay(cs, 7 * w), sun = addDay(mon, 6);
+        const status = sun < today ? 'done' : (mon <= today ? 'current' : 'future');
+        let worked = 0; const days = [];
+        if (status !== 'future') for (let i = 0; i < 7; i++) { const d = addDay(mon, i); const h = dayHours(d); worked += h; days.push(r2(h)); }
+        const extra = status === 'future' ? 0 : p.extra;
+        const a = adj[mon] || null;
+        const total = worked + extra + (a ? a.h : 0);
+        weeks.push({ n: w + 1, mon: mon, sun: sun, status: status, days: days, worked: r2(worked), extra: extra, adj: a, total: status === 'future' && !a ? null : r2(total), diff: status === 'done' ? r2(total - p.contract) : null });
+      }
+      const done = weeks.filter((w) => w.status === 'done');
+      const started = weeks.filter((w) => w.status !== 'future');
+      const soFar = r2(started.reduce((s, w) => s + (w.total || 0), 0) + weeks.filter((w) => w.status === 'future' && w.adj).reduce((s, w) => s + w.adj.h, 0));
+      const target = r2(p.contract * 4);
+      const doneBal = r2(done.reduce((s, w) => s + w.total, 0) - p.contract * done.length);
+      const left = r2(target - soFar);
+      const weeksLeft = weeks.filter((w) => w.status !== 'done').length;
+      return { start: cs, end: addDay(cs, 27), current: ci === 0 && cs <= today, weeks: weeks, target: target, soFar: soFar, doneWeeks: done.length, doneBalance: doneBal, left: left, weeksLeft: weeksLeft, finished: weeksLeft === 0 };
+    });
+    return { id: p.id, label: p.label, contract: p.contract, extra: p.extra, extraLabel: p.extraLabel, note: p.note, match: p.match, cycleStart: p.cycleStart, ctNames: ctNames, cycles: cycles };
+  });
+  return json({ today: today, fetchedAt: fetchedAt, ctError: ctError, people: people, cfg: cfg });
+}
+
+async function chRoute(env, request, url, path) {
+  if (path === '/api/contract-hours' && request.method === 'GET') return apiContractHours(env, url);
+  if (path === '/api/contract-hours/config' && request.method === 'POST') {
+    let body; try { body = await request.json(); } catch (e) { return json({ ok: false }, 400); }
+    const clean = chClean(body || {});
+    if (!clean.people.length) return json({ ok: false, error: 'Add at least one person.' }, 400);
+    await env.TOKENS.put('ch:cfg', JSON.stringify(clean));
+    return json({ ok: true });
+  }
+  if (path === '/api/contract-hours/adjust' && request.method === 'POST') {
+    let body; try { body = await request.json(); } catch (e) { return json({ ok: false }, 400); }
+    const cfg = await chConfig(env);
+    const pid = String(body.person || ''), mon = String(body.mon || '');
+    if (!cfg.people.some((p) => p.id === pid) || !/^\d{4}-\d{2}-\d{2}$/.test(mon)) return json({ ok: false }, 400);
+    cfg.adj[pid] = cfg.adj[pid] || {};
+    cfg.adj[pid][mon] = { h: body.h, why: body.why };
+    const clean = chClean(cfg);
+    await env.TOKENS.put('ch:cfg', JSON.stringify(clean));
+    return json({ ok: true });
+  }
+  return json({ error: 'not found' }, 404);
+}
+
 /* ---------------- Router ---------------- */
 
 function json(obj, status) {
@@ -6326,6 +6493,15 @@ export default {
     if (path.startsWith('/api/refunds/')) {
       if (!loggedIn) return json({ error: 'auth' }, 401);
       return rfRoute(env, request, url, path);
+    }
+    /* Contract hours over a 4-week cycle (14 Dec 2026): owner only. Reads Connecteam. */
+    if (path === '/contract-hours') {
+      if (!loggedIn) return Response.redirect(url.origin + '/', 302);
+      return htmlResponse(contractHoursHtml);
+    }
+    if (path.startsWith('/api/contract-hours')) {
+      if (!loggedIn) return json({ error: 'auth' }, 401);
+      try { return await chRoute(env, request, url, path); } catch (e) { return json({ error: e.message }, 502); }
     }
     if (path === '/api/weeks' && request.method === 'GET') {
       if (!loggedIn) return json({ error: 'auth' }, 401);
