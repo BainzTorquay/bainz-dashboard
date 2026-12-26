@@ -70,6 +70,11 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
 .tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
 .tabs .badge{font-size:11px;min-width:18px;height:18px;line-height:18px;padding:0 5px;border-radius:999px;background:var(--err);color:#fff;text-align:center}
 .pane{display:grid;gap:20px}
+.pl{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;border-top:1px solid var(--line);padding-top:10px}
+.pl input{width:20px;height:20px;margin:0}
+.pl label{font-weight:700;overflow-wrap:anywhere}
+.pl.off label,.pl.off a{opacity:.45}
+@media print{body{background:#fff;padding:0}.tabs,.back,header h1,.noprint,.pl input,.pl.off{display:none!important}.card{border:0;padding:0;background:#fff}.pl{grid-template-columns:1fr auto;break-inside:avoid}.pl a{text-decoration:none}}
 </style>
 </head><body>
 <div class="wrap">
@@ -83,6 +88,7 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     <button type="button" role="tab" data-tab="foodcert" id="tab-foodcert">Food cert<span class="badge" data-badge="foodcert" hidden></span></button>
     <button type="button" role="tab" data-tab="interviews" id="tab-interviews">Interviews<span class="badge" data-badge="interviews" hidden></span></button>
     <button type="button" role="tab" data-tab="tshirts" id="tab-tshirts">T-shirts<span class="badge" data-badge="tshirts" hidden></span></button>
+    <button type="button" role="tab" data-tab="phones" id="tab-phones">Phone list</button>
     <button type="button" role="tab" data-tab="settings" id="tab-settings">Settings<span class="badge" data-badge="settings" hidden></span></button>
   </nav>
 
@@ -296,6 +302,15 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
   </section>
   </div>
 
+  <div class="pane" id="pane-phones" role="tabpanel" aria-labelledby="tab-phones" hidden>
+  <section class="card" id="plCard">
+    <h2>Staff phone list</h2>
+    <p class="muted noprint" style="margin:0">Everyone active in Connecteam, with the mobile number they have there. Untick anyone who shouldn’t be on the list you share. Your choice is remembered.</p>
+    <div class="noprint"><button class="btn small" type="button" id="plCopy" disabled>Copy the list</button> <button class="btn ghost small" type="button" id="plPrint" disabled>Print</button> <span class="muted" id="plMsg" role="status"></span></div>
+    <div class="list" id="plList"><p class="empty">Loading…</p></div>
+  </section>
+  </div>
+
   <div class="pane" id="pane-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
   <section class="card" id="conn">
     <h2>Connections</h2>
@@ -446,6 +461,40 @@ select.pick{font:inherit;color:var(--ink);background:#fff;border:1.5px solid var
     post('/api/staff/tshirts/remove', { id: id }).then(tsLoad);
   });
   tsLoad();
+
+  /* Staff phone list (27 Dec 2026) */
+  var PL = [], plSave = Promise.resolve();
+  function plNum(p){
+    var n = String(p || '').replace(/[^0-9+]/g, '').replace(/^\+?610?(?=[2-9]\d{8}$)/, '0');
+    return /^04\d{8}$/.test(n) ? n.replace(/(\d{4})(\d{3})(\d{3})/, '$1 $2 $3') : (n || '');
+  }
+  function plOn(){ return PL.filter(function(p){ return !p.off; }); }
+  function plButtons(){ var none = !plOn().length; $('#plCopy').disabled = none; $('#plPrint').disabled = none; }
+  function plLoad(){
+    fetch('/api/staff/phones').then(function(r){ return r.json(); }).then(function(d){
+      if (!d.people) { $('#plList').innerHTML = '<p class="empty">' + esc(d.error || 'Couldn’t load staff from Connecteam.') + '</p>'; return; }
+      PL = d.people;
+      $('#plList').innerHTML = PL.length ? PL.map(function(p){
+        var n = plNum(p.phone);
+        return '<div class="pl' + (p.off ? ' off' : '') + '"><input type="checkbox" id="pl-' + esc(p.id) + '" data-pl="' + esc(p.id) + '"' + (p.off ? '' : ' checked') + '><label for="pl-' + esc(p.id) + '">' + esc(p.name) + (p.kitchen ? ' <span class="muted">Kitchen</span>' : '') + '</label>' + (n ? '<a href="tel:' + esc(n.replace(/ /g, '')) + '">' + esc(n) + '</a>' : '<span class="muted">No number</span>') + '</div>';
+      }).join('') : '<p class="empty">Nobody active in Connecteam.</p>';
+      plButtons();
+    }).catch(function(){ $('#plList').innerHTML = '<p class="empty">Couldn’t load the list. Refresh the page.</p>'; });
+  }
+  $('#plList').addEventListener('change', function(e){
+    var id = e.target.getAttribute('data-pl'); if (!id) return;
+    PL.forEach(function(p){ if (p.id === id) p.off = !e.target.checked; });
+    e.target.closest('.pl').classList.toggle('off', !e.target.checked);
+    plButtons(); $('#plMsg').textContent = '';
+    var ids = PL.filter(function(p){ return p.off; }).map(function(p){ return p.id; });
+    plSave = plSave.then(function(){ return post('/api/staff/phones/hide', { ids: ids }); }).then(function(d){ if (!d.ok) throw 0; }).catch(function(){ $('#plMsg').textContent = 'Couldn’t save that tick. Try again.'; });
+  });
+  $('#plCopy').addEventListener('click', function(){
+    var t = 'Bainz staff phone list\n\n' + plOn().map(function(p){ return p.name + ' - ' + (plNum(p.phone) || 'no number'); }).join('\n');
+    if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ $('#plMsg').textContent = 'Copied. Paste it into a message.'; }, function(){ $('#plMsg').textContent = 'Couldn’t copy. Try again.'; });
+  });
+  $('#plPrint').addEventListener('click', function(){ window.print(); });
+  plLoad();
 
   /* Food safety certificate (3 Dec 2026) */
   function fcLoad(){

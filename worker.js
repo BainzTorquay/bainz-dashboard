@@ -5146,6 +5146,24 @@ async function obStaffRoute(env, request, url, path, manager) {
       return json({ people });
     } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
   }
+  /* Staff phone list (27 Dec 2026): names + mobiles live from Connecteam; people left off are kept in KV pl:hide */
+  if (path === '/api/staff/phones' && request.method === 'GET') {
+    try {
+      const uj = await ctFetch(env, '/users/v1/users?limit=500&userStatus=active');
+      const hide = (await env.TOKENS.get('pl:hide', 'json')) || [];
+      const people = ((uj.data && uj.data.users) || []).filter((u) => !u.isArchived && (u.firstName || u.lastName)).map((u) => {
+        const name = [u.firstName, u.lastName].map((v) => String(v || '').trim()).filter(Boolean).join(' ');
+        return { id: String(u.userId), name, phone: String(u.phoneNumber || '').trim(), kitchen: ctIsKitchen(name), off: hide.includes(String(u.userId)) };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+      return json({ people });
+    } catch (e) { return json({ error: 'Couldn’t load staff from Connecteam (' + ((e && e.message) || 'failed') + ').' }, 502); }
+  }
+  if (path === '/api/staff/phones/hide' && request.method === 'POST') {
+    let b = {}; try { b = await request.json(); } catch (e) {}
+    if (!Array.isArray(b.ids)) return json({ ok: false }, 400);
+    await env.TOKENS.put('pl:hide', JSON.stringify(b.ids.map((x) => String(x).slice(0, 40)).slice(0, 500)));
+    return json({ ok: true });
+  }
   /* Staff t-shirts (11 Dec 2026): owner and manager */
   if (path === '/api/staff/tshirts' && request.method === 'GET') {
     const list = (await env.TOKENS.get('ts:list', 'json')) || [];
