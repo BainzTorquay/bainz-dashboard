@@ -1709,7 +1709,7 @@ const CT_BASES = ['https://api-au.connecteam.com', 'https://api.connecteam.com']
 const CT_EXCLUDE_USER_IDS = [];   /* people whose pay is NOT floor/kitchen labour (owner-confirmed) */
 /* Kitchen team by name (owner, 14 Oct 2026) - everyone else is front of house.
    Grouped by PERSON because some shifts in Connecteam have no job assigned. */
-const CT_KITCHEN_NAMES = ['Michael Kaufman', 'Rebecca', 'Daniel', 'Lakkhana Dissanayake', 'Lakkhana', 'Jack Welter', 'Chiranjibi Dahal', 'Chiran', 'Prem'];   /* Jack Welter added 23 Oct 2026 (new chef); Chiran + Prem added 4 Nov 2026 (owner) - first name matches any surname */
+const CT_KITCHEN_NAMES = ['Michael Kaufman', 'Rebecca', 'Daniel', 'Lakkhana Dissanayake', 'Lakkhana', 'Jack Welter', 'Chiranjibi Dahal', 'Chiran', 'Prem', 'David', 'Robin', 'Robyn'];   /* David + Robin added 28 Dec 2026 (owner; Robyn = spelling safety); Jack Welter added 23 Oct 2026 (new chef); Chiran + Prem added 4 Nov 2026 (owner) - first name matches any surname */
 function ctIsKitchen(name) {
   const n = String(name || '').trim().toLowerCase();
   return !!n && CT_KITCHEN_NAMES.some((k) => { k = k.toLowerCase(); return n === k || n.startsWith(k + ' ') || k.startsWith(n + ' '); });
@@ -2770,7 +2770,11 @@ async function xpList(env, tid, budget, fresh) {
 async function xpRun(env, tid, run, items, budget) {
   const key = 'xp:run2:' + run.id;
   const c = await env.TOKENS.get(key);
-  if (c) return JSON.parse(c);
+  if (c) {   /* saved runs keep the old split: re-check kitchen against today's list */
+    const o = JSON.parse(c);
+    for (const p of (o.people || [])) p.kitchen = ctIsKitchen(p.name);
+    return o;
+  }
   /* need room for the worst case (run + every operational payslip) so a run is never half-read */
   if (budget.calls < 1 + XP_OP_NAMES.length) throw Object.assign(new Error('budget'), { budget: true });
   budget.calls -= 1;
